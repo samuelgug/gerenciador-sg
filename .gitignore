@@ -1,0 +1,9 @@
+# Segredos e credenciais locais (NUNCA enviar para o GitHub)
+.dev.vars
+*.dev.vars
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Cloudflare Wrangler
+.wrangler/
+node_modules/

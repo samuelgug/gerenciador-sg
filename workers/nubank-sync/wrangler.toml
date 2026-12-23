@@ -1,0 +1,14 @@
+name = "gerenciador-sg-nubank-sync"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "banco-de-dados-do-gerenciador"
+SYNC_DAYS_BACK = "30"
+INCLUDE_CREDIT_CARDS = "false"
+# Separe múltiplas origens por vírgula (ex.: "https://samuelgug.github.io,http://localhost:8080")
+ALLOWED_ORIGINS = "*"
+
+[triggers]
+# Roda 2x por dia (06:00 e 18:00 no horário de Brasília / 09:00 e 21:00 UTC)
+crons = ["0 9,21 * * *"]

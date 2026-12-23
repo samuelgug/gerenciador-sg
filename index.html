@@ -14,6 +14,7 @@
     
     <!-- FIREBASE SDK -->
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-storage-compat.js"></script>
     
@@ -169,14 +170,22 @@
 </head>
 <body>
 
-<!-- INÍCIO DA TRAVA DE SEGURANÇA -->
-<div id="lock-screen" style="position:fixed; top:0; left:0; width:100%; height:100%; background-color:var(--bg-body); z-index:99999; display:flex; flex-direction:column; justify-content:center; align-items:center;">
-    <div style="text-align:center;">
-        <h2 style="color:var(--primary); margin-bottom:20px;">Acesso Restrito</h2>
-        <p style="margin-bottom:20px; color:var(--text-secondary);">Digite a senha para acessar o Gerenciador SG Multimídia</p>
-        <input type="password" id="pass-input" placeholder="Senha" style="padding:15px; border-radius:8px; border:1px solid var(--border); background:var(--bg-card); color:white; font-size:1.1rem; text-align:center;">
-        <button onclick="checkPassword()" style="margin-top:20px; padding:10px 30px; font-size:1rem;">Entrar</button>
-    </div>
+<!-- INÍCIO DA AUTENTICAÇÃO (FIREBASE AUTH) -->
+<div id="lock-screen" style="position:fixed; top:0; left:0; width:100%; height:100%; background-color:var(--bg-body); z-index:99999; display:flex; flex-direction:column; justify-content:center; align-items:center; padding:20px;">
+    <form onsubmit="handleLogin(event)" class="card" style="width:100%; max-width:380px; text-align:center; padding:30px; margin-bottom:0;">
+        <h2 style="color:var(--primary); margin-bottom:10px;"><i class="fas fa-film"></i> Gerenciador SG</h2>
+        <p style="margin-bottom:20px; color:var(--text-secondary); font-size:0.9rem;">Entre com sua conta Firebase para acessar o sistema</p>
+        <div class="form-group" style="text-align:left;">
+            <label for="auth-email">E-mail</label>
+            <input type="email" id="auth-email" placeholder="seu@email.com" autocomplete="username" required>
+        </div>
+        <div class="form-group" style="text-align:left;">
+            <label for="auth-password">Senha</label>
+            <input type="password" id="auth-password" placeholder="Sua senha" autocomplete="current-password" required>
+        </div>
+        <p id="auth-error" style="color:var(--danger); font-size:0.85rem; margin-bottom:15px; display:none;"></p>
+        <button type="submit" id="btn-login" class="btn btn-primary" style="width:100%; justify-content:center; padding:12px;">Entrar</button>
+    </form>
 </div>
 
 <!-- Esconde o conteúdo principal inicialmente -->
@@ -184,11 +193,11 @@
     aside, main, #toast-container { display: none !important; }
     body { overflow: hidden; } /* Impede rolagem para não ver o que está atrás */
 </style>
-<!-- FIM DA TRAVA DE SEGURANÇA -->
+<!-- FIM DA AUTENTICAÇÃO -->
 
     <aside>
         <h2><i class="fas fa-film"></i> Gerenciador SG</h2>
-        <nav>
+        <nav style="flex:1;">
             <button onclick="app.navigate('dashboard')" class="active"><i class="fas fa-chart-line"></i> Dashboard</button>
             <button onclick="app.navigate('services')"><i class="fas fa-tags"></i> Serviços & Combos</button>
             <button onclick="app.navigate('clients')"><i class="fas fa-users"></i> Clientes</button>
@@ -198,6 +207,10 @@
             <button onclick="app.navigate('calendar')"><i class="fas fa-calendar-alt"></i> Agenda</button>
             <button onclick="app.navigate('contracts')"><i class="fas fa-file-contract"></i> Contratos</button>
         </nav>
+        <div style="margin-top:20px; padding-top:15px; border-top:1px solid var(--border);">
+            <small id="auth-user-email" style="display:block; color:var(--text-secondary); margin-bottom:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></small>
+            <button class="btn btn-outline btn-sm" style="width:100%; justify-content:center;" onclick="app.logout()"><i class="fas fa-sign-out-alt"></i> Sair</button>
+        </div>
     </aside>
 
     <main>
@@ -334,9 +347,11 @@
 
                 <!-- Transações -->
                 <div class="card">
-                    <div style="display:flex; justify-content:space-between; margin-bottom:15px;">
-                        <h3>Movimentações</h3>
-                        <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:15px;">
+                        <h3 style="margin-bottom:0;">Movimentações</h3>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button class="btn btn-sm btn-primary" id="btn-sync-nubank" onclick="app.syncNubank()"><i class="fas fa-sync-alt"></i> Sincronizar Nubank</button>
+                            <button class="btn btn-sm btn-outline" title="Configurar URL do Worker Nubank" onclick="app.openNubankConfig()"><i class="fas fa-cog"></i></button>
                             <button class="btn btn-sm btn-success" onclick="app.openModal('modal-transaction', 'in')">+ Receita</button>
                             <button class="btn btn-sm btn-danger" onclick="app.openModal('modal-transaction', 'out')">- Despesa</button>
                         </div>
@@ -569,6 +584,29 @@
         </div>
     </div>
 
+    <!-- Modal Configuração Nubank Sync -->
+    <div id="modal-nubank-config" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-header">
+                <h3>Sincronização Nubank (Open Finance)</h3>
+                <button class="close-modal" onclick="app.closeModal('modal-nubank-config')">&times;</button>
+            </div>
+            <form onsubmit="app.saveNubankConfig(event)">
+                <p style="color:var(--text-secondary); font-size:0.9rem; margin-bottom:15px;">
+                    Informe a URL do seu <strong>Cloudflare Worker</strong> gratuito (ex.: <code>https://gerenciador-sg-nubank-sync.seu-subdominio.workers.dev</code>). Nenhuma chave bancária fica salva neste navegador.
+                </p>
+                <div class="form-group">
+                    <label for="nubank-worker-url">URL do Worker</label>
+                    <input type="url" id="nubank-worker-url" placeholder="https://gerenciador-sg-nubank-sync.seu-subdominio.workers.dev" required>
+                </div>
+                <div style="display:flex; gap:10px; justify-content:flex-end;">
+                    <button type="button" class="btn btn-outline" onclick="app.clearNubankConfig()">Limpar</button>
+                    <button type="submit" class="btn btn-primary">Salvar URL</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <script>
         // =================================================================
         // CONFIGURAÇÃO DO FIREBASE
@@ -587,6 +625,7 @@
         if (!firebase.apps.length) {
             firebase.initializeApp(firebaseConfig);
         }
+        const auth = firebase.auth();
         const db = firebase.firestore();
         const storage = firebase.storage();
 
@@ -662,6 +701,11 @@
                 const ref = storage.ref(path);
                 await ref.put(file);
                 return await ref.getDownloadURL();
+            },
+
+            async refreshTransactions() {
+                const snap = await db.collection('transactions').get();
+                Store.data.transactions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
             }
         };
 
@@ -1339,11 +1383,14 @@
                     if(t.type === 'in') totIn += t.val; else totOut += t.val;
                     const clientName = t.clientId ? Store.data.clients.find(c => c.id == t.clientId)?.name || '' : '';
                     const displayDesc = clientName ? `${clientName} - ${t.desc}` : t.desc;
+                    const sourceBadge = t.source === 'nubank'
+                        ? ' <span class="badge" style="background:rgba(130,87,229,0.2); color:var(--primary); font-size:0.65rem; margin-left:4px;">Nubank</span>'
+                        : '';
                     
                     return `
                         <tr>
                             <td>${Utils.formatDate(t.date)}</td>
-                            <td>${displayDesc}</td>
+                            <td>${displayDesc}${sourceBadge}</td>
                             <td>${t.category}</td>
                             <td style="color:${t.type==='in'?'var(--success)':'var(--danger)'}">${Utils.formatCurrency(t.val)}</td>
                             <td><button class="btn btn-sm btn-danger" onclick="app.deleteTransaction('${t.id}')"><i class="fas fa-trash"></i></button></td>
@@ -1364,6 +1411,79 @@
                 const cash = Utils.parseCurrency(cashStr);
                 const perc = parseFloat(document.getElementById('mei-perc').value) || 0;
                 document.getElementById('mei-withdrawal-val').innerText = Utils.formatCurrency(cash * (perc/100));
+            },
+            getNubankWorkerUrl() {
+                return (localStorage.getItem('sg_nubank_worker_url') || '').replace(/\/+$/, '');
+            },
+            openNubankConfig() {
+                document.getElementById('nubank-worker-url').value = this.getNubankWorkerUrl();
+                this.openModal('modal-nubank-config');
+            },
+            saveNubankConfig(e) {
+                e.preventDefault();
+                const rawUrl = document.getElementById('nubank-worker-url').value.trim().replace(/\/+$/, '');
+                localStorage.setItem('sg_nubank_worker_url', rawUrl);
+                this.closeModal('modal-nubank-config');
+                this.showToast('URL do Worker salva!', 'success');
+            },
+            clearNubankConfig() {
+                localStorage.removeItem('sg_nubank_worker_url');
+                document.getElementById('nubank-worker-url').value = '';
+                this.closeModal('modal-nubank-config');
+                this.showToast('Configuração do Worker removida.', 'warning');
+            },
+            async syncNubank() {
+                const workerUrl = this.getNubankWorkerUrl();
+                if (!workerUrl) {
+                    this.openNubankConfig();
+                    this.showToast('Configure a URL do Cloudflare Worker primeiro.', 'warning');
+                    return;
+                }
+
+                const user = auth.currentUser;
+                if (!user) {
+                    this.showToast('Faça login antes de sincronizar.', 'danger');
+                    return;
+                }
+
+                const btn = document.getElementById('btn-sync-nubank');
+                const originalHtml = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Sincronizando...';
+
+                try {
+                    const idToken = await user.getIdToken();
+                    const res = await fetch(`${workerUrl}/sync`, {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${idToken}`,
+                            'Content-Type': 'application/json'
+                        }
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || !data.ok) {
+                        throw new Error(data.error || `Falha na sincronização (HTTP ${res.status}).`);
+                    }
+
+                    await Store.refreshTransactions();
+                    this.renderFinance();
+                    this.renderDashboard();
+
+                    const msg = data.imported > 0
+                        ? `Nubank: ${data.imported} nova(s) transação(ões) importada(s).`
+                        : 'Nubank: tudo já estava atualizado.';
+                    this.showToast(msg, 'success');
+
+                    if (Array.isArray(data.warnings) && data.warnings.length) {
+                        this.showToast(data.warnings[0], 'warning');
+                    }
+                } catch (err) {
+                    console.error('Erro ao sincronizar Nubank:', err);
+                    this.showToast(err.message || 'Erro ao sincronizar com Nubank.', 'danger');
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = originalHtml;
+                }
             },
 
             // --- AGENDA ---
@@ -1502,36 +1622,89 @@
                 area.style.display = 'block';
                 window.print();
                 area.style.display = 'none';
+            },
+            resetData() {
+                Store.data = {
+                    clients: [],
+                    budgets: [],
+                    projects: [],
+                    transactions: [],
+                    schedules: [],
+                    services: [],
+                    combos: []
+                };
+                this.initialized = false;
+                this.renderAll();
+            },
+            async logout() {
+                await auth.signOut();
             }
         };
 
-        // Configuração da Senha e Inicialização
-        const MINHA_SENHA_SECRETA = "9107"; 
+        // Autenticação (Firebase Auth - E-mail e Senha)
+        function showLockScreen() {
+            const lockScreen = document.getElementById('lock-screen');
+            if (lockScreen) lockScreen.style.display = 'flex';
+            if (!document.getElementById('lock-css')) {
+                const style = document.createElement('style');
+                style.id = 'lock-css';
+                style.textContent = 'aside, main, #toast-container { display: none !important; } body { overflow: hidden; }';
+                document.head.appendChild(style);
+            }
+            const userEmailEl = document.getElementById('auth-user-email');
+            if (userEmailEl) userEmailEl.textContent = '';
+        }
 
-        function checkPassword() {
-            const input = document.getElementById('pass-input').value;
-            
-            if(input === MINHA_SENHA_SECRETA) {
-                // Remove a trava correta e inicia o sistema
-                document.getElementById('lock-screen').style.display = 'none';
-                
-                // Remove apenas o estilo de trava pelo ID
-                const lockStyle = document.getElementById('lock-css');
-                if(lockStyle) lockStyle.remove();
-                
-                // Força o app a iniciar normalmente (apenas uma vez)
-                if (!app.initialized) {
-                    app.init();
-                } 
-            } else {
-                alert('Senha incorreta!');
+        function hideLockScreen(user) {
+            const lockScreen = document.getElementById('lock-screen');
+            if (lockScreen) lockScreen.style.display = 'none';
+            const lockStyle = document.getElementById('lock-css');
+            if (lockStyle) lockStyle.remove();
+            const userEmailEl = document.getElementById('auth-user-email');
+            if (userEmailEl) userEmailEl.textContent = user?.email || '';
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const email = document.getElementById('auth-email').value.trim();
+            const password = document.getElementById('auth-password').value;
+            const errorEl = document.getElementById('auth-error');
+            const btn = document.getElementById('btn-login');
+
+            errorEl.style.display = 'none';
+            errorEl.textContent = '';
+            btn.disabled = true;
+            btn.textContent = 'Entrando...';
+
+            try {
+                await auth.signInWithEmailAndPassword(email, password);
+                document.getElementById('auth-password').value = '';
+            } catch (err) {
+                const messages = {
+                    'auth/invalid-email': 'E-mail inválido.',
+                    'auth/user-disabled': 'Esta conta está desativada.',
+                    'auth/user-not-found': 'E-mail ou senha incorretos.',
+                    'auth/wrong-password': 'E-mail ou senha incorretos.',
+                    'auth/invalid-credential': 'E-mail ou senha incorretos.',
+                    'auth/too-many-requests': 'Muitas tentativas. Aguarde alguns minutos.'
+                };
+                errorEl.textContent = messages[err.code] || ('Erro ao entrar: ' + err.message);
+                errorEl.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Entrar';
             }
         }
 
-        // Permite apertar Enter para logar
-        document.getElementById('pass-input').addEventListener('keypress', function (e) {
-            if (e.key === 'Enter') {
-                checkPassword();
+        auth.onAuthStateChanged((user) => {
+            if (user) {
+                hideLockScreen(user);
+                if (!app.initialized) {
+                    app.init();
+                }
+            } else {
+                app.resetData();
+                showLockScreen();
             }
         });
 
