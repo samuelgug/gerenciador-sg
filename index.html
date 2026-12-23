@@ -91,6 +91,9 @@
         .badge { padding: 4px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; }
         .badge-pending { background-color: rgba(251, 169, 76, 0.2); color: var(--warning); }
         .badge-approved { background-color: rgba(4, 211, 97, 0.2); color: var(--success); }
+        .badge-rejected { background-color: rgba(229, 120, 120, 0.2); color: var(--danger); }
+
+        .finance-grid { display: grid; grid-template-columns: 1fr 2fr; gap: 20px; }
 
         /* Kanban */
         .kanban-board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; height: calc(100vh - 150px); }
@@ -143,6 +146,9 @@
             border-radius: 4px; box-shadow: 0 5px 15px rgba(0,0,0,0.3); display: flex; align-items: center; gap: 10px;
             animation: slideIn 0.3s ease; width: 300px;
         }
+        .toast.toast-success { border-left-color: var(--success); }
+        .toast.toast-danger { border-left-color: var(--danger); }
+        .toast.toast-warning { border-left-color: var(--warning); }
         @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
 
         @media (max-width: 768px) {
@@ -150,6 +156,14 @@
             aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
             .kanban-board { grid-template-columns: 1fr; height: auto; }
             .calendar-wrapper { flex-direction: column; height: auto; }
+            .finance-grid { grid-template-columns: 1fr; }
+        }
+
+        @media print {
+            body { background: white !important; color: black !important; display: block !important; height: auto !important; overflow: visible !important; }
+            aside, #lock-screen, #toast-container, .modal-overlay, main > section { display: none !important; }
+            main { padding: 0 !important; overflow: visible !important; }
+            #print-area { display: block !important; padding: 20px !important; background: white !important; color: black !important; }
         }
     </style>
 </head>
@@ -256,7 +270,7 @@
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap:10px;">
                 <h1>Orçamentos</h1>
                 <div style="display: flex; gap: 10px;">
-                    <input type="text" id="search-budget" placeholder="Buscar..." style="padding: 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-body); color: var(--text-primary);">
+                    <input type="text" id="search-budget" placeholder="Buscar..." oninput="app.renderBudgets()" style="padding: 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-body); color: var(--text-primary);">
                     <button class="btn btn-primary" onclick="app.openModalBudget()"><i class="fas fa-plus"></i> Novo</button>
                 </div>
             </div>
@@ -300,7 +314,7 @@
                 <div class="card stat-card"><p>Saldo em Caixa</p><h3 id="fin-balance">R$ 0,00</h3></div>
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 2fr; gap: 20px;">
+            <div class="finance-grid">
                 <!-- Controle MEI -->
                 <div class="card">
                     <h3><i class="fas fa-user-tie"></i> Planejamento MEI</h3>
@@ -636,7 +650,7 @@
                 const { id: _, ...data } = item;
                 await db.collection(collection).doc(id).update(data);
                 const idx = Store.data[collection].findIndex(x => x.id === id);
-                if(idx !== -1) Store.data[collection][idx] = item;
+                if(idx !== -1) Store.data[collection][idx] = { ...Store.data[collection][idx], ...data, id };
             },
 
             async delete(collection, id) {
@@ -678,16 +692,25 @@
             },
 
             navigate(id) {
+                const section = document.getElementById(id);
+                if (!section) return;
                 document.querySelectorAll('section').forEach(el => el.classList.remove('active'));
-                document.getElementById(id).classList.add('active');
+                section.classList.add('active');
                 document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
-                event.currentTarget.classList.add('active');
+                const activeBtn = document.querySelector(`nav button[onclick="app.navigate('${id}')"]`);
+                if (activeBtn) activeBtn.classList.add('active');
             },
 
-            showToast(msg) {
+            showToast(msg, type = 'success') {
                 const t = document.createElement('div');
-                t.className = 'toast';
-                t.innerHTML = `<i class="fas fa-check-circle" style="color:var(--success)"></i> ${msg}`;
+                const icons = {
+                    success: { cls: 'fa-check-circle', color: 'var(--success)' },
+                    danger: { cls: 'fa-exclamation-circle', color: 'var(--danger)' },
+                    warning: { cls: 'fa-exclamation-triangle', color: 'var(--warning)' }
+                };
+                const icon = icons[type] || icons.success;
+                t.className = `toast toast-${type}`;
+                t.innerHTML = `<i class="fas ${icon.cls}" style="color:${icon.color}"></i> ${msg}`;
                 document.getElementById('toast-container').appendChild(t);
                 setTimeout(() => t.remove(), 3000);
             },
@@ -717,12 +740,14 @@
                 }
                 this.closeModal('modal-service');
                 this.renderServices();
+                this.renderCombos();
                 this.showToast('Serviço salvo');
             },
             async deleteService(id) {
                 if(confirm('Excluir serviço?')) {
                     await Store.delete('services', id);
                     this.renderServices();
+                    this.renderCombos();
                     this.showToast('Excluído');
                 }
             },
@@ -819,18 +844,20 @@
                 this.editingClientId = null;
                 document.getElementById('modal-client-title').innerText = "Novo Cliente";
                 document.querySelector('#modal-client form').reset();
+                this.toggleClientDoc(false);
                 this.openModal('modal-client');
             },
             editClient(id) {
-                this.editingClientId = id;
                 const c = Store.data.clients.find(x => x.id === id);
+                if (!c) return;
+                this.editingClientId = id;
                 document.getElementById('modal-client-title').innerText = "Editar Cliente";
-                document.getElementById('client-name').value = c.name;
-                document.getElementById('client-type').value = c.type;
-                document.getElementById('client-doc').value = c.doc;
-                document.getElementById('client-email').value = c.email;
-                document.getElementById('client-phone').value = c.phone;
-                this.toggleClientDoc();
+                document.getElementById('client-name').value = c.name || '';
+                document.getElementById('client-type').value = c.type || 'pf';
+                document.getElementById('client-doc').value = c.doc || '';
+                document.getElementById('client-email').value = c.email || '';
+                document.getElementById('client-phone').value = c.phone || '';
+                this.toggleClientDoc(false);
                 this.openModal('modal-client');
             },
             async saveClient(e) {
@@ -858,9 +885,9 @@
                     this.renderClients();
                 }
             },
-            toggleClientDoc() {
+            toggleClientDoc(clearValue = true) {
                 document.getElementById('label-doc').innerText = document.getElementById('client-type').value === 'pf' ? 'CPF' : 'CNPJ';
-                document.getElementById('client-doc').value = '';
+                if (clearValue) document.getElementById('client-doc').value = '';
             },
             maskPhone(i) {
                 let v = i.value.replace(/\D/g, "");
@@ -1001,9 +1028,13 @@
                 e.preventDefault();
                 if(this.tempBudgetItems.length === 0) return alert('Adicione pelo menos um serviço ou combo.');
 
+                const clientId = document.getElementById('budget-client').value;
+                const client = Store.data.clients.find(c => c.id == clientId);
+                if (!client) return alert('Selecione um cliente válido.');
+
                 const b = {
-                    clientId: document.getElementById('budget-client').value,
-                    clientName: Store.data.clients.find(c => c.id == document.getElementById('budget-client').value).name,
+                    clientId: clientId,
+                    clientName: client.name,
                     items: [...this.tempBudgetItems],
                     finalPrice: this.calculateBudgetTotal(),
                     status: 'pending',
@@ -1014,6 +1045,7 @@
                 await Store.add('budgets', b);
                 this.closeModal('modal-budget');
                 this.renderBudgets();
+                this.renderDashboard();
                 this.showToast('Orçamento criado');
             },
             
@@ -1024,6 +1056,9 @@
                     
                     await Store.delete('budgets', id);
                     this.renderBudgets();
+                    this.renderProjects();
+                    this.renderContracts();
+                    this.renderDashboard();
                 }
             },
             
@@ -1031,7 +1066,6 @@
                 const b = Store.data.budgets.find(x => x.id === id);
                 if(b) {
                     await Store.update('budgets', id, { status: 'approved' });
-                    b.status = 'approved';
 
                     const p = {
                         budgetId: b.id,
@@ -1044,13 +1078,17 @@
                     await Store.add('projects', p);
                     this.renderBudgets();
                     this.renderProjects();
+                    this.renderContracts();
+                    this.renderDashboard();
                     this.showToast('Aprovado! Projeto criado.');
                 }
             },
 
             sendWhatsapp(id) {
                 const b = Store.data.budgets.find(bud => bud.id === id);
+                if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
+                if (!client || !client.phone) return alert('Cliente sem telefone cadastrado.');
                 const msg = `Olá ${client.name}, segue o orçamento. Valor: ${Utils.formatCurrency(b.finalPrice)}.`;
                 const url = `https://wa.me/55${client.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
                 window.open(url, '_blank');
@@ -1058,17 +1096,19 @@
 
             printBudget(id) {
                 const b = Store.data.budgets.find(bud => bud.id === id);
+                if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
+                const clientName = client ? client.name : b.clientName;
                 
                 const itemsList = b.items.map(i => `<li>${i.name}: ${Utils.formatCurrency(i.price)}</li>`).join('');
 
                 this.printDoc(`
                     <h2>Orçamento #${b.id.slice(-4)}</h2>
-                    <p><strong>Cliente:</strong> ${client.name}</p>
+                    <p><strong>Cliente:</strong> ${clientName}</p>
                     <hr>
                     <ul>${itemsList}</ul>
                     <h3>Valor Total: ${Utils.formatCurrency(b.finalPrice)}</h3>
-                    <p>${b.notes}</p>
+                    <p>${b.notes || ''}</p>
                 `);
             },
 
@@ -1113,9 +1153,11 @@
             openProjectDetails(id) {
                 this.currentProjectId = id;
                 const p = Store.data.projects.find(x => x.id === id);
+                if (!p) return;
+                const files = p.files || [];
                 const content = document.getElementById('project-details-content');
                 
-                const filesHtml = p.files.map(f => `
+                const filesHtml = files.map(f => `
                     <div style="background:var(--bg-body); padding:8px; border-radius:4px; margin-bottom:5px; display:flex; justify-content:space-between; align-items:center;">
                         <a href="${f.url}" target="_blank" style="color:var(--primary); text-decoration:none; font-size:0.9rem;"><i class="fas fa-link"></i> ${f.name}</a>
                         <button class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="app.removeProjectFile('${f.id}')"><i class="fas fa-times"></i></button>
@@ -1167,9 +1209,9 @@
                 try {
                     const url = await Store.uploadFile(file, path);
                     const p = Store.data.projects.find(x => x.id === this.currentProjectId);
-                    p.files.push({ id: Utils.generateId(), name: file.name, url: url });
-                    await Store.update('projects', this.currentProjectId, p);
-                    
+                    const files = [...(p.files || []), { id: Utils.generateId(), name: file.name, url: url }];
+                    await Store.update('projects', this.currentProjectId, { files });
+                    this.renderProjects();
                     this.openProjectDetails(this.currentProjectId); // Re-render
                 } catch (error) {
                     alert('Erro ao fazer upload: ' + error.message);
@@ -1180,19 +1222,29 @@
             },
 
             async removeProjectFile(fileId) {
-                if(confirm('Remover referência do arquivo?')) {
+                if(confirm('Remover arquivo do projeto?')) {
                     const p = Store.data.projects.find(x => x.id === this.currentProjectId);
-                    p.files = p.files.filter(f => f.id !== fileId);
-                    await Store.update('projects', this.currentProjectId, p);
+                    const files = p.files || [];
+                    const target = files.find(f => f.id === fileId);
+                    if (target?.url) {
+                        try {
+                            await storage.refFromURL(target.url).delete();
+                        } catch (err) {
+                            console.warn('Falha ao excluir arquivo no Storage:', err);
+                        }
+                    }
+                    const updatedFiles = files.filter(f => f.id !== fileId);
+                    await Store.update('projects', this.currentProjectId, { files: updatedFiles });
+                    this.renderProjects();
                     this.openProjectDetails(this.currentProjectId);
                 }
             },
             
             async updateProjectStatus() {
-                const p = Store.data.projects.find(x => x.id === this.currentProjectId);
                 const status = document.getElementById('p-status').value;
                 await Store.update('projects', this.currentProjectId, { status });
                 this.renderProjects();
+                this.renderDashboard();
             },
             
             async deleteProject(id) {
@@ -1200,13 +1252,15 @@
                     await Store.delete('projects', id);
                     this.closeModal('modal-project-details');
                     this.renderProjects();
+                    this.renderDashboard();
                 }
             },
             
             async saveProjectDetails() {
-                const p = Store.data.projects.find(x => x.id === this.currentProjectId);
                 await Store.update('projects', this.currentProjectId, { notes: document.getElementById('p-notes').value });
                 this.closeModal('modal-project-details');
+                this.renderProjects();
+                this.renderDashboard();
                 this.showToast('Projeto atualizado');
             },
             
@@ -1215,13 +1269,16 @@
                 Store.data.projects.forEach(p => { if(cols[p.status]) cols[p.status].push(p); });
                 
                 for(let k in cols) {
-                    document.getElementById(`list-${k}`).innerHTML = cols[k].map(p => `
+                    document.getElementById(`list-${k}`).innerHTML = cols[k].map(p => {
+                        const fileCount = (p.files || []).length;
+                        return `
                         <div class="project-card" onclick="app.openProjectDetails('${p.id}')">
                             <h4>${p.service}</h4>
                             <p>${p.clientName}</p>
-                            ${p.files.length ? `<small style="color:var(--primary)"><i class="fas fa-paperclip"></i> ${p.files.length}</small>` : ''}
+                            ${fileCount ? `<small style="color:var(--primary)"><i class="fas fa-paperclip"></i> ${fileCount}</small>` : ''}
                         </div>
-                    `).join('');
+                    `;
+                    }).join('');
                     document.getElementById(`count-${k}`).innerText = cols[k].length;
                 }
             },
@@ -1248,14 +1305,17 @@
                 await Store.add('transactions', t);
                 this.closeModal('modal-transaction');
                 this.renderFinance();
+                this.renderDashboard();
                 this.showToast('Transação salva');
             },
             async deleteTransaction(id) {
                 await Store.delete('transactions', id);
                 this.renderFinance();
+                this.renderDashboard();
             },
             async generateReceiptFromBudget(budgetId) {
                 const b = Store.data.budgets.find(x => x.id === budgetId);
+                if (!b) return;
                 if(confirm('Gerar recibo e baixar entrada no caixa?')) {
                     await Store.add('transactions', {
                         type: 'in',
@@ -1267,6 +1327,7 @@
                     });
                     this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${b.clientName}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p>`);
                     this.renderFinance();
+                    this.renderDashboard();
                 }
             },
             renderFinance() {
@@ -1346,18 +1407,19 @@
                 document.getElementById('sched-modal-title').innerText = "Novo Agendamento";
                 document.querySelector('#modal-schedule form').reset();
                 this.openModal('modal-schedule');
-                setTimeout(() => document.getElementById('sched-date').value = dateStr, 100);
+                document.getElementById('sched-date').value = dateStr;
             },
             editSchedule(id) {
-                this.editingScheduleId = id;
                 const s = Store.data.schedules.find(x => x.id === id);
+                if (!s) return;
+                this.editingScheduleId = id;
                 document.getElementById('sched-modal-title').innerText = "Editar Agendamento";
-                document.getElementById('sched-client').value = s.clientId;
-                document.getElementById('sched-service').value = s.service;
-                document.getElementById('sched-date').value = s.date;
-                document.getElementById('sched-time').value = s.time;
-                document.getElementById('sched-duration').value = s.duration;
                 this.openModal('modal-schedule');
+                document.getElementById('sched-client').value = s.clientId || '';
+                document.getElementById('sched-service').value = s.service || 'Reunião';
+                document.getElementById('sched-date').value = s.date || '';
+                document.getElementById('sched-time').value = s.time || '';
+                document.getElementById('sched-duration').value = s.duration || 1;
             },
             async saveSchedule(e) {
                 e.preventDefault();
@@ -1395,8 +1457,10 @@
             },
             generateContract(id) {
                 const b = Store.data.budgets.find(bud => bud.id === id);
+                if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
-                this.printDoc(`<h2>CONTRATO</h2><p><strong>CONTRATANTE:</strong> ${client.name}</p><p><strong>SERVIÇO:</strong> ${b.items.map(i=>i.name).join(', ')}</p><p><strong>VALOR:</strong> ${Utils.formatCurrency(b.finalPrice)}</p><br><br><p>______________________</p><p>Assinatura</p>`);
+                const clientName = client ? client.name : b.clientName;
+                this.printDoc(`<h2>CONTRATO</h2><p><strong>CONTRATANTE:</strong> ${clientName}</p><p><strong>SERVIÇO:</strong> ${b.items.map(i=>i.name).join(', ')}</p><p><strong>VALOR:</strong> ${Utils.formatCurrency(b.finalPrice)}</p><br><br><p>______________________</p><p>Assinatura</p>`);
             },
             renderContracts() {
                 const approved = Store.data.budgets.filter(b => b.status === 'approved');
@@ -1407,12 +1471,19 @@
             
             // --- MODAL GERAL ---
             openModal(id, extra=null) {
-                document.getElementById(id).classList.add('open');
+                const modal = document.getElementById(id);
+                if (!modal) return;
+                modal.classList.add('open');
                 ['budget-client', 'sched-client', 'trans-client'].forEach(selId => {
                     const sel = document.getElementById(selId);
-                    if(sel) {
-                        sel.innerHTML = '<option value="">Selecione...</option>';
-                        Store.data.clients.forEach(c => sel.innerHTML += `<option value="${c.id}">${c.name}</option>`);
+                    if(sel && modal.contains(sel)) {
+                        const prevValue = sel.value;
+                        const defaultLabel = selId === 'trans-client' ? 'Sem cliente específico' : 'Selecione...';
+                        sel.innerHTML = `<option value="">${defaultLabel}</option>` +
+                            Store.data.clients.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+                        if (prevValue && Store.data.clients.some(c => c.id == prevValue)) {
+                            sel.value = prevValue;
+                        }
                     }
                 });
                 
