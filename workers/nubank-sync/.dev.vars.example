@@ -1,0 +1,9 @@
+# Copie este arquivo para .dev.vars ao testar localmente com `npx wrangler dev`
+# NUNCA faça commit do arquivo .dev.vars com credenciais reais!
+# Em produção, use: npx wrangler secret put NOME_DA_VARIAVEL
+
+PLUGGY_CLIENT_ID="seu-client-id-do-meu-pluggy"
+PLUGGY_CLIENT_SECRET="seu-client-secret-do-meu-pluggy"
+PLUGGY_ITEM_ID="seu-item-id-da-conexao-nubank"
+ALLOWED_EMAIL="seu-email-de-login@exemplo.com"
+FIREBASE_SERVICE_ACCOUNT_JSON='{"type":"service_account","project_id":"banco-de-dados-do-gerenciador","private_key":"-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n","client_email":"firebase-adminsdk-...@banco-de-dados-do-gerenciador.iam.gserviceaccount.com"}'

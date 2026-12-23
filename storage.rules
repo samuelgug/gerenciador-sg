@@ -1,0 +1,22 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == "seu-email@exemplo.com";
+        // Recomendado após verificar seu e-mail no Firebase Auth:
+        // && request.auth.token.email_verified == true
+    }
+
+    match /projects/{allPaths=**} {
+      allow read, write: if isOwner();
+    }
+
+    // Bloqueia qualquer outro caminho por padrão
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

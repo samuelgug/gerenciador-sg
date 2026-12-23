@@ -1,0 +1,26 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == "seu-email@exemplo.com";
+        // Recomendado após verificar seu e-mail no Firebase Auth:
+        // && request.auth.token.email_verified == true
+    }
+
+    match /clients/{docId} { allow read, write: if isOwner(); }
+    match /budgets/{docId} { allow read, write: if isOwner(); }
+    match /projects/{docId} { allow read, write: if isOwner(); }
+    match /transactions/{docId} { allow read, write: if isOwner(); }
+    match /schedules/{docId} { allow read, write: if isOwner(); }
+    match /services/{docId} { allow read, write: if isOwner(); }
+    match /combos/{docId} { allow read, write: if isOwner(); }
+
+    // Bloqueia qualquer outra coleção por padrão
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
