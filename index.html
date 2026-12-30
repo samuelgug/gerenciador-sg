@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Gerenciador SG Multimídia</title>
     <!-- Manifesto do PWA -->
     <link rel="manifest" href="manifest.json">
@@ -152,10 +152,26 @@
         @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
 
         @media (max-width: 768px) {
-            body { flex-direction: column; overflow: auto; }
-            aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+            body { flex-direction: column; overflow: auto; height: auto; min-height: 100dvh; }
+            aside { width: 100%; border-right: none; border-bottom: 1px solid var(--border); padding: 12px 16px; overflow: visible; }
+            aside h2 { margin-bottom: 10px; font-size: 1.15rem; }
+            nav { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
+            nav button { width: auto; flex: 0 0 auto; white-space: nowrap; margin-bottom: 0; min-height: 44px; }
+            main { padding: 16px; overflow: visible; }
+            h1 { font-size: 1.4rem; }
+            .card { padding: 14px; }
+            table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            th, td { white-space: nowrap; padding: 10px; }
+            .btn { min-height: 44px; }
+            .btn-sm { min-height: 38px; }
+            .form-group input, .form-group select, .form-group textarea { font-size: 16px; }
+            .modal { width: 95%; padding: 18px; max-height: 92dvh; }
+            #toast-container { left: 16px; right: 16px; bottom: 16px; }
+            .toast { width: 100%; }
             .kanban-board { grid-template-columns: 1fr; height: auto; }
             .calendar-wrapper { flex-direction: column; height: auto; }
+            .cal-day { min-height: 56px; padding: 5px; }
+            .cal-event-dot { font-size: 0.55rem; }
             .finance-grid { grid-template-columns: 1fr; }
         }
 
@@ -1535,13 +1551,71 @@
             }
         });
 
+        // Botões só de ícone ganham rótulo para leitor de tela
+        function labelIconButtons() {
+            const labels = [
+                ['fa-edit', 'Editar'], ['fa-trash', 'Excluir'], ['fa-whatsapp', 'Enviar por WhatsApp'],
+                ['fa-file-pdf', 'Imprimir'], ['fa-file-signature', 'Gerar contrato'],
+                ['fa-folder-open', 'Abrir projeto'], ['fa-receipt', 'Gerar recibo'],
+                ['fa-check', 'Confirmar'], ['fa-undo', 'Desfazer'], ['fa-times', 'Remover']
+            ];
+            document.querySelectorAll('button:not([aria-label])').forEach(btn => {
+                if (btn.textContent.trim()) return;
+                const icon = btn.querySelector('i');
+                const found = labels.find(([cls]) => icon?.classList.contains(cls));
+                const label = btn.title || found?.[1];
+                if (label) btn.setAttribute('aria-label', label);
+            });
+        }
+        new MutationObserver(() => labelIconButtons())
+            .observe(document.body, { childList: true, subtree: true });
+        labelIconButtons();
+
+        // Modal fecha com Esc e com toque fora
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape') return;
+            const open = document.querySelectorAll('.modal-overlay.open');
+            const last = open[open.length - 1];
+            if (last) app.closeModal(last.id);
+        });
+        document.querySelectorAll('.modal-overlay').forEach(overlay => {
+            overlay.addEventListener('click', (event) => {
+                if (event.target === overlay) app.closeModal(overlay.id);
+            });
+        });
+
         // Inicialização de Scripts (Service Worker)
         document.addEventListener('DOMContentLoaded', () => {
-            if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.register('sw.js')
-                .then(() => console.log('Service Worker Registrado'))
-                .catch(err => console.log('Service Worker: erro', err));
-            }
+            if (!('serviceWorker' in navigator)) return;
+
+            let reloading = false;
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (reloading) return;
+                reloading = true;
+                window.location.reload();
+            });
+
+            navigator.serviceWorker.register('sw.js')
+            .then((registration) => {
+                console.log('Service Worker Registrado');
+                registration.addEventListener('updatefound', () => {
+                    const worker = registration.installing;
+                    if (!worker) return;
+                    worker.addEventListener('statechange', () => {
+                        if (worker.state !== 'installed' || !navigator.serviceWorker.controller) return;
+                        const toast = document.createElement('div');
+                        toast.className = 'toast toast-warning';
+                        toast.innerHTML = '<span>Versão nova do app disponível.</span>';
+                        const btn = document.createElement('button');
+                        btn.className = 'btn btn-sm btn-primary';
+                        btn.textContent = 'Atualizar';
+                        btn.onclick = () => (registration.waiting || worker).postMessage({ type: 'SKIP_WAITING' });
+                        toast.appendChild(btn);
+                        document.getElementById('toast-container').appendChild(toast);
+                    });
+                });
+            })
+            .catch(err => console.log('Service Worker: erro', err));
         });
     </script>
 </body>
