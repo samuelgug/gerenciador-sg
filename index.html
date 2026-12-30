@@ -601,7 +601,24 @@
                 let clean = str.replace('R$ ', '').replace(/\./g, '').replace(',', '.');
                 return parseFloat(clean) || 0;
             },
-            generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+            generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); },
+            // Texto cadastrado nunca entra cru no HTML (nome, descrição, nota etc.)
+            escapeHtml(value) {
+                return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                }[c]));
+            },
+            // ID dentro de onclick="...": JSON escapado, seguro mesmo com aspas no ID
+            attrId(id) { return this.escapeHtml(JSON.stringify(String(id))); },
+            // Link de arquivo só http/https (bloqueia javascript: e afins)
+            safeUrl(url) {
+                try {
+                    const parsed = new URL(url);
+                    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : '#';
+                } catch {
+                    return '#';
+                }
+            }
         };
 
         // =================================================================
@@ -638,30 +655,62 @@
                 }
             },
 
+            notifyError(error, action) {
+                console.error(`Erro ao ${action}:`, error);
+                if (error && typeof error === 'object') error.__sgToastShown = true;
+                const denied = error && (error.code === 'permission-denied' || /permission/i.test(error.message || ''));
+                app.showToast(
+                    denied
+                        ? `Sem permissão para ${action}. Confira se entrou com a conta certa.`
+                        : `Erro ao ${action}. Confira sua conexão e tente de novo.`,
+                    'danger'
+                );
+            },
+
             async add(collection, item) {
                 if(!item.id) item.id = Utils.generateId();
                 const { id, ...data } = item;
-                await db.collection(collection).doc(id).set(data);
-                Store.data[collection].push(item); 
+                try {
+                    await db.collection(collection).doc(id).set(data);
+                } catch (error) {
+                    this.notifyError(error, 'salvar');
+                    throw error;
+                }
+                Store.data[collection].push(item);
                 return item;
             },
-            
+
             async update(collection, id, item) {
                 const { id: _, ...data } = item;
-                await db.collection(collection).doc(id).update(data);
+                try {
+                    await db.collection(collection).doc(id).update(data);
+                } catch (error) {
+                    this.notifyError(error, 'atualizar');
+                    throw error;
+                }
                 const idx = Store.data[collection].findIndex(x => x.id === id);
                 if(idx !== -1) Store.data[collection][idx] = { ...Store.data[collection][idx], ...data, id };
             },
 
             async delete(collection, id) {
-                await db.collection(collection).doc(id).delete();
+                try {
+                    await db.collection(collection).doc(id).delete();
+                } catch (error) {
+                    this.notifyError(error, 'excluir');
+                    throw error;
+                }
                 Store.data[collection] = Store.data[collection].filter(x => x.id !== id);
             },
 
             async uploadFile(file, path) {
                 const ref = storage.ref(path);
-                await ref.put(file);
-                return await ref.getDownloadURL();
+                try {
+                    await ref.put(file);
+                    return await ref.getDownloadURL();
+                } catch (error) {
+                    this.notifyError(error, 'enviar o arquivo');
+                    throw error;
+                }
             }
         };
 
@@ -710,7 +759,7 @@
                 };
                 const icon = icons[type] || icons.success;
                 t.className = `toast toast-${type}`;
-                t.innerHTML = `<i class="fas ${icon.cls}" style="color:${icon.color}"></i> ${msg}`;
+                t.innerHTML = `<i class="fas ${icon.cls}" style="color:${icon.color}"></i> ${Utils.escapeHtml(msg)}`;
                 document.getElementById('toast-container').appendChild(t);
                 setTimeout(() => t.remove(), 3000);
             },
@@ -755,12 +804,12 @@
                 const unitLabels = { 'hour': 'Hora', 'track': 'Faixa', 'image': 'Imagem', 'video': 'Vídeo' };
                 document.querySelector('#table-services tbody').innerHTML = Store.data.services.map(s => `
                     <tr>
-                        <td><strong>${s.name}</strong><br><small style="color:var(--text-secondary)">${s.description}</small></td>
-                        <td>${unitLabels[s.unit] || s.unit}</td>
+                        <td><strong>${Utils.escapeHtml(s.name)}</strong><br><small style="color:var(--text-secondary)">${Utils.escapeHtml(s.description)}</small></td>
+                        <td>${Utils.escapeHtml(unitLabels[s.unit] || s.unit)}</td>
                         <td>${Utils.formatCurrency(s.price)}</td>
                         <td>
-                            <button class="btn btn-sm btn-outline" onclick="app.openModalService('${s.id}')"><i class="fas fa-edit"></i></button>
-                            <button class="btn btn-sm btn-danger" onclick="app.deleteService('${s.id}')"><i class="fas fa-trash"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.openModalService(${Utils.attrId(s.id)})"><i class="fas fa-edit"></i></button>
+                            <button class="btn btn-sm btn-danger" onclick="app.deleteService(${Utils.attrId(s.id)})"><i class="fas fa-trash"></i></button>
                         </td>
                     </tr>
                 `).join('');
@@ -776,8 +825,8 @@
                 const list = document.getElementById('combo-services-list');
                 list.innerHTML = Store.data.services.map(s => `
                     <div>
-                        <input type="checkbox" class="combo-check" value="${s.id}" ${combo.serviceIds.includes(s.id) ? 'checked' : ''} onchange="app.updateComboPreview()">
-                        <span>${s.name} (${Utils.formatCurrency(s.price)})</span>
+                        <input type="checkbox" class="combo-check" value="${Utils.escapeHtml(s.id)}" ${combo.serviceIds.includes(s.id) ? 'checked' : ''} onchange="app.updateComboPreview()">
+                        <span>${Utils.escapeHtml(s.name)} (${Utils.formatCurrency(s.price)})</span>
                     </div>
                 `).join('');
                 
@@ -823,16 +872,16 @@
                 document.querySelector('#table-combos tbody').innerHTML = Store.data.combos.map(c => {
                     const items = c.serviceIds.map(id => {
                         const s = Store.data.services.find(srv => srv.id === id);
-                        return s ? s.name : 'Item removido';
+                        return s ? Utils.escapeHtml(s.name) : 'Item removido';
                     }).join(', ');
                     return `
                         <tr>
-                            <td><strong>${c.name}</strong><br><small>${c.description}</small></td>
+                            <td><strong>${Utils.escapeHtml(c.name)}</strong><br><small>${Utils.escapeHtml(c.description)}</small></td>
                             <td>${items}</td>
                             <td>${Utils.formatCurrency(c.totalPrice)}</td>
                             <td>
-                                <button class="btn btn-sm btn-outline" onclick="app.openModalCombo('${c.id}')"><i class="fas fa-edit"></i></button>
-                                <button class="btn btn-sm btn-danger" onclick="app.deleteCombo('${c.id}')"><i class="fas fa-trash"></i></button>
+                                <button class="btn btn-sm btn-outline" onclick="app.openModalCombo(${Utils.attrId(c.id)})"><i class="fas fa-edit"></i></button>
+                                <button class="btn btn-sm btn-danger" onclick="app.deleteCombo(${Utils.attrId(c.id)})"><i class="fas fa-trash"></i></button>
                             </td>
                         </tr>
                     `;
@@ -913,13 +962,13 @@
             renderClients() {
                 document.querySelector('#table-clients tbody').innerHTML = Store.data.clients.map(c => `
                     <tr>
-                        <td>${c.name}</td>
+                        <td>${Utils.escapeHtml(c.name)}</td>
                         <td>${c.type==='pf'?'Física':'Jurídica'}</td>
-                        <td>${c.doc}</td>
-                        <td>${c.phone}</td>
+                        <td>${Utils.escapeHtml(c.doc)}</td>
+                        <td>${Utils.escapeHtml(c.phone)}</td>
                         <td>
-                            <button class="btn btn-sm btn-outline" onclick="app.editClient('${c.id}')"><i class="fas fa-edit"></i></button>
-                            <button class="btn btn-sm btn-danger" onclick="app.deleteClient('${c.id}')"><i class="fas fa-trash"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.editClient(${Utils.attrId(c.id)})"><i class="fas fa-edit"></i></button>
+                            <button class="btn btn-sm btn-danger" onclick="app.deleteClient(${Utils.attrId(c.id)})"><i class="fas fa-trash"></i></button>
                         </td>
                     </tr>
                 `).join('');
@@ -939,7 +988,7 @@
                 if(Store.data.services.length) {
                     select.innerHTML += `<optgroup label="Serviços Individuais">`;
                     Store.data.services.forEach(s => {
-                        select.innerHTML += `<option value="service|${s.id}">${s.name} (${Utils.formatCurrency(s.price)})</option>`;
+                        select.innerHTML += `<option value="service|${Utils.escapeHtml(s.id)}">${Utils.escapeHtml(s.name)} (${Utils.formatCurrency(s.price)})</option>`;
                     });
                     select.innerHTML += `</optgroup>`;
                 }
@@ -947,14 +996,14 @@
                 if(Store.data.combos.length) {
                     select.innerHTML += `<optgroup label="Pacotes (Combos)">`;
                     Store.data.combos.forEach(c => {
-                        select.innerHTML += `<option value="combo|${c.id}">${c.name} - PACOTE (${Utils.formatCurrency(c.totalPrice)})</option>`;
+                        select.innerHTML += `<option value="combo|${Utils.escapeHtml(c.id)}">${Utils.escapeHtml(c.name)} - PACOTE (${Utils.formatCurrency(c.totalPrice)})</option>`;
                     });
                     select.innerHTML += `</optgroup>`;
                 }
 
                 const cSelect = document.getElementById('budget-client');
                 cSelect.innerHTML = '<option value="">Selecione...</option>';
-                Store.data.clients.forEach(c => cSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`);
+                Store.data.clients.forEach(c => cSelect.innerHTML += `<option value="${Utils.escapeHtml(c.id)}">${Utils.escapeHtml(c.name)}</option>`);
 
                 this.openModal('modal-budget');
             },
@@ -997,7 +1046,7 @@
                     msg.style.display = 'none';
                     tbody.innerHTML = this.tempBudgetItems.map((item, idx) => `
                         <tr>
-                            <td>${item.name} <span style="font-size:0.8em; opacity:0.7">(${item.type === 'combo' ? 'Combo' : 'Serviço'})</span></td>
+                            <td>${Utils.escapeHtml(item.name)} <span style="font-size:0.8em; opacity:0.7">(${item.type === 'combo' ? 'Combo' : 'Serviço'})</span></td>
                             <td>${Utils.formatCurrency(item.price)}</td>
                             <td><button type="button" class="btn btn-sm btn-danger" onclick="app.removeItemFromBudget(${idx})">&times;</button></td>
                         </tr>
@@ -1100,15 +1149,15 @@
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 const clientName = client ? client.name : b.clientName;
                 
-                const itemsList = b.items.map(i => `<li>${i.name}: ${Utils.formatCurrency(i.price)}</li>`).join('');
+                const itemsList = b.items.map(i => `<li>${Utils.escapeHtml(i.name)}: ${Utils.formatCurrency(i.price)}</li>`).join('');
 
                 this.printDoc(`
-                    <h2>Orçamento #${b.id.slice(-4)}</h2>
-                    <p><strong>Cliente:</strong> ${clientName}</p>
+                    <h2>Orçamento #${Utils.escapeHtml(String(b.id).slice(-4))}</h2>
+                    <p><strong>Cliente:</strong> ${Utils.escapeHtml(clientName)}</p>
                     <hr>
                     <ul>${itemsList}</ul>
                     <h3>Valor Total: ${Utils.formatCurrency(b.finalPrice)}</h3>
-                    <p>${b.notes || ''}</p>
+                    <p>${Utils.escapeHtml(b.notes || '')}</p>
                 `);
             },
 
@@ -1117,32 +1166,32 @@
                 const list = Store.data.budgets.filter(b => b.clientName.toLowerCase().includes(term) || b.id.toString().includes(term));
                 
                 document.querySelector('#table-budgets tbody').innerHTML = list.map(b => {
-                    let summary = b.items.map(i => i.name).slice(0, 2).join(', ');
+                    let summary = b.items.map(i => Utils.escapeHtml(i.name)).slice(0, 2).join(', ');
                     if(b.items.length > 2) summary += '...';
 
                     let actionBtns = '';
                     if(b.status === 'pending') {
-                        actionBtns = `<button class="btn btn-sm btn-success" onclick="app.approveBudget('${b.id}')">Aprovar</button>`;
+                        actionBtns = `<button class="btn btn-sm btn-success" onclick="app.approveBudget(${Utils.attrId(b.id)})">Aprovar</button>`;
                     } else {
                         actionBtns = `
-                            <button class="btn btn-sm btn-outline" onclick="app.sendWhatsapp('${b.id}')"><i class="fab fa-whatsapp"></i></button>
-                            <button class="btn btn-sm btn-outline" onclick="app.printBudget('${b.id}')"><i class="fas fa-file-pdf"></i></button>
-                            <button class="btn btn-sm btn-outline" onclick="app.generateContract('${b.id}')"><i class="fas fa-file-signature"></i></button>
-                            <button class="btn btn-sm btn-outline" onclick="app.openProjectFromBudget('${b.id}')"><i class="fas fa-folder-open"></i></button>
-                            <button class="btn btn-sm btn-primary" onclick="app.generateReceiptFromBudget('${b.id}')"><i class="fas fa-receipt"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.sendWhatsapp(${Utils.attrId(b.id)})"><i class="fab fa-whatsapp"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.printBudget(${Utils.attrId(b.id)})"><i class="fas fa-file-pdf"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.generateContract(${Utils.attrId(b.id)})"><i class="fas fa-file-signature"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.openProjectFromBudget(${Utils.attrId(b.id)})"><i class="fas fa-folder-open"></i></button>
+                            <button class="btn btn-sm btn-primary" onclick="app.generateReceiptFromBudget(${Utils.attrId(b.id)})"><i class="fas fa-receipt"></i></button>
                         `;
                     }
 
                     return `
                         <tr>
-                            <td>#${b.id.slice(-4)}</td>
-                            <td>${b.clientName}</td>
+                            <td>#${Utils.escapeHtml(String(b.id).slice(-4))}</td>
+                            <td>${Utils.escapeHtml(b.clientName)}</td>
                             <td>${summary}</td>
                             <td>${Utils.formatCurrency(b.finalPrice)}</td>
                             <td><span class="badge ${b.status==='approved'?'badge-approved':'badge-pending'}">${b.status==='approved'?'Aprovado':'Pendente'}</span></td>
                             <td>
                                 <div style="display:flex; gap:5px; flex-wrap:wrap;">${actionBtns}</div>
-                                <button class="btn btn-sm btn-danger" onclick="app.deleteBudget('${b.id}')"><i class="fas fa-trash"></i></button>
+                                <button class="btn btn-sm btn-danger" onclick="app.deleteBudget(${Utils.attrId(b.id)})"><i class="fas fa-trash"></i></button>
                             </td>
                         </tr>
                     `;
@@ -1159,8 +1208,8 @@
                 
                 const filesHtml = files.map(f => `
                     <div style="background:var(--bg-body); padding:8px; border-radius:4px; margin-bottom:5px; display:flex; justify-content:space-between; align-items:center;">
-                        <a href="${f.url}" target="_blank" style="color:var(--primary); text-decoration:none; font-size:0.9rem;"><i class="fas fa-link"></i> ${f.name}</a>
-                        <button class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="app.removeProjectFile('${f.id}')"><i class="fas fa-times"></i></button>
+                        <a href="${Utils.escapeHtml(Utils.safeUrl(f.url))}" target="_blank" rel="noopener noreferrer" style="color:var(--primary); text-decoration:none; font-size:0.9rem;"><i class="fas fa-link"></i> ${Utils.escapeHtml(f.name)}</a>
+                        <button class="btn btn-sm btn-danger" style="padding:2px 6px;" onclick="app.removeProjectFile(${Utils.attrId(f.id)})"><i class="fas fa-times"></i></button>
                     </div>
                 `).join('');
 
@@ -1174,7 +1223,7 @@
                             <option value="cancelled" ${p.status==='cancelled'?'selected':''}>Cancelado</option>
                         </select>
                     </div>
-                    <div class="form-group"><label>Notas</label><textarea id="p-notes">${p.notes || ''}</textarea></div>
+                    <div class="form-group"><label>Notas</label><textarea id="p-notes">${Utils.escapeHtml(p.notes || '')}</textarea></div>
                     
                     <hr style="border-color:var(--border); margin:20px 0;">
                     <h4><i class="fas fa-cloud-upload-alt"></i> Armazenamento (Firebase)</h4>
@@ -1187,7 +1236,7 @@
                     <div id="project-file-list">${filesHtml.length ? filesHtml : '<small>Nenhum arquivo.</small>'}</div>
 
                     <div style="margin-top:30px; text-align:right;">
-                        <button class="btn btn-danger" onclick="app.deleteProject('${p.id}')">Excluir Projeto</button>
+                        <button class="btn btn-danger" onclick="app.deleteProject(${Utils.attrId(p.id)})">Excluir Projeto</button>
                         <button class="btn btn-primary" onclick="app.saveProjectDetails()">Salvar</button>
                     </div>
                 `;
@@ -1214,7 +1263,7 @@
                     this.renderProjects();
                     this.openProjectDetails(this.currentProjectId); // Re-render
                 } catch (error) {
-                    alert('Erro ao fazer upload: ' + error.message);
+                    console.error('Erro ao fazer upload:', error); // o aviso na tela vem do Store
                 } finally {
                     btn.disabled = false;
                     btn.innerText = "Enviar";
@@ -1272,9 +1321,9 @@
                     document.getElementById(`list-${k}`).innerHTML = cols[k].map(p => {
                         const fileCount = (p.files || []).length;
                         return `
-                        <div class="project-card" onclick="app.openProjectDetails('${p.id}')">
-                            <h4>${p.service}</h4>
-                            <p>${p.clientName}</p>
+                        <div class="project-card" onclick="app.openProjectDetails(${Utils.attrId(p.id)})">
+                            <h4>${Utils.escapeHtml(p.service)}</h4>
+                            <p>${Utils.escapeHtml(p.clientName)}</p>
                             ${fileCount ? `<small style="color:var(--primary)"><i class="fas fa-paperclip"></i> ${fileCount}</small>` : ''}
                         </div>
                     `;
@@ -1325,7 +1374,7 @@
                         val: b.finalPrice,
                         date: new Date().toISOString().split('T')[0]
                     });
-                    this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${b.clientName}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p>`);
+                    this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${Utils.escapeHtml(b.clientName)}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p>`);
                     this.renderFinance();
                     this.renderDashboard();
                 }
@@ -1343,10 +1392,10 @@
                     return `
                         <tr>
                             <td>${Utils.formatDate(t.date)}</td>
-                            <td>${displayDesc}</td>
-                            <td>${t.category}</td>
+                            <td>${Utils.escapeHtml(displayDesc)}</td>
+                            <td>${Utils.escapeHtml(t.category)}</td>
                             <td style="color:${t.type==='in'?'var(--success)':'var(--danger)'}">${Utils.formatCurrency(t.val)}</td>
-                            <td><button class="btn btn-sm btn-danger" onclick="app.deleteTransaction('${t.id}')"><i class="fas fa-trash"></i></button></td>
+                            <td><button class="btn btn-sm btn-danger" onclick="app.deleteTransaction(${Utils.attrId(t.id)})"><i class="fas fa-trash"></i></button></td>
                         </tr>
                     `;
                 }).join('');
@@ -1387,17 +1436,17 @@
                     const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(i).padStart(2,'0')}`;
                     const events = Store.data.schedules.filter(s => s.date === dateStr);
                     const isToday = new Date().toISOString().split('T')[0] === dateStr;
-                    let eventDots = events.map(e => `<div class="cal-event-dot">${e.service}</div>`).join('');
+                    let eventDots = events.map(e => `<div class="cal-event-dot">${Utils.escapeHtml(e.service)}</div>`).join('');
                     grid.innerHTML += `<div class="cal-day ${isToday?'today':''}" onclick="app.selectDate('${dateStr}')"><div class="cal-day-number">${i}</div>${eventDots}</div>`;
                 }
 
                 const futureEvents = Store.data.schedules.filter(s => s.date >= new Date().toISOString().split('T')[0]).sort((a,b) => new Date(a.date) - new Date(b.date));
                 document.getElementById('schedule-list').innerHTML = futureEvents.length ? futureEvents.map(s => `
                     <div style="border-bottom:1px solid var(--border); padding:10px; display:flex; justify-content:space-between; align-items:center;">
-                        <div><strong>${Utils.formatDate(s.date)}</strong> - ${s.service}<br><small>${Store.data.clients.find(c=>c.id==s.clientId)?.name}</small></div>
+                        <div><strong>${Utils.formatDate(s.date)}</strong> - ${Utils.escapeHtml(s.service)}<br><small>${Utils.escapeHtml(Store.data.clients.find(c=>c.id==s.clientId)?.name || '')}</small></div>
                         <div style="display:flex; gap:5px;">
-                            <button class="btn btn-sm btn-outline" onclick="app.editSchedule('${s.id}')"><i class="fas fa-edit"></i></button>
-                            <button class="btn btn-sm btn-danger" onclick="app.deleteSchedule('${s.id}')"><i class="fas fa-trash"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.editSchedule(${Utils.attrId(s.id)})"><i class="fas fa-edit"></i></button>
+                            <button class="btn btn-sm btn-danger" onclick="app.deleteSchedule(${Utils.attrId(s.id)})"><i class="fas fa-trash"></i></button>
                         </div>
                     </div>
                 `).join('') : '<p>Sem eventos futuros.</p>';
@@ -1460,12 +1509,12 @@
                 if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 const clientName = client ? client.name : b.clientName;
-                this.printDoc(`<h2>CONTRATO</h2><p><strong>CONTRATANTE:</strong> ${clientName}</p><p><strong>SERVIÇO:</strong> ${b.items.map(i=>i.name).join(', ')}</p><p><strong>VALOR:</strong> ${Utils.formatCurrency(b.finalPrice)}</p><br><br><p>______________________</p><p>Assinatura</p>`);
+                this.printDoc(`<h2>CONTRATO</h2><p><strong>CONTRATANTE:</strong> ${Utils.escapeHtml(clientName)}</p><p><strong>SERVIÇO:</strong> ${b.items.map(i=>Utils.escapeHtml(i.name)).join(', ')}</p><p><strong>VALOR:</strong> ${Utils.formatCurrency(b.finalPrice)}</p><br><br><p>______________________</p><p>Assinatura</p>`);
             },
             renderContracts() {
                 const approved = Store.data.budgets.filter(b => b.status === 'approved');
                 document.querySelector('#table-contracts tbody').innerHTML = approved.map(b => `
-                    <tr><td>${b.items.map(i=>i.name).join(', ')}</td><td>${b.clientName}</td><td><button class="btn btn-sm btn-outline" onclick="app.generateContract('${b.id}')">Baixar</button></td></tr>
+                    <tr><td>${b.items.map(i=>Utils.escapeHtml(i.name)).join(', ')}</td><td>${Utils.escapeHtml(b.clientName)}</td><td><button class="btn btn-sm btn-outline" onclick="app.generateContract(${Utils.attrId(b.id)})">Baixar</button></td></tr>
                 `).join('');
             },
             
@@ -1480,7 +1529,7 @@
                         const prevValue = sel.value;
                         const defaultLabel = selId === 'trans-client' ? 'Sem cliente específico' : 'Selecione...';
                         sel.innerHTML = `<option value="">${defaultLabel}</option>` +
-                            Store.data.clients.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+                            Store.data.clients.map(c => `<option value="${Utils.escapeHtml(c.id)}">${Utils.escapeHtml(c.name)}</option>`).join('');
                         if (prevValue && Store.data.clients.some(c => c.id == prevValue)) {
                             sel.value = prevValue;
                         }
@@ -1492,7 +1541,7 @@
                     document.getElementById('trans-title').innerText = extra==='in'?'Nova Receita':'Nova Despesa';
                     const catSel = document.getElementById('trans-cat');
                     const cats = extra==='in' ? ['Venda Serviço', 'Outros'] : ['Equipamento', 'Alimentação', 'Imposto', 'Pró-labore'];
-                    catSel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
+                    catSel.innerHTML = cats.map(c => `<option value="${Utils.escapeHtml(c)}">${Utils.escapeHtml(c)}</option>`).join('');
                 }
             },
             closeModal(id) { document.getElementById(id).classList.remove('open'); },
@@ -1532,6 +1581,14 @@
         document.getElementById('pass-input').addEventListener('keypress', function (e) {
             if (e.key === 'Enter') {
                 checkPassword();
+            }
+        });
+
+        // Qualquer erro assíncrono que escapar vira aviso na tela, não silêncio
+        window.addEventListener('unhandledrejection', (event) => {
+            console.error('Erro não tratado:', event.reason);
+            if (!event.reason?.__sgToastShown) {
+                app.showToast('Algo deu errado. Confira sua conexão e tente de novo.', 'danger');
             }
         });
 
