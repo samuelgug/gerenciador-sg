@@ -1,7 +1,9 @@
-const CACHE_NAME = 'sg-multimedia-v2';
+const CACHE_NAME = 'sg-multimedia-v4';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
+    './manifest.json',
+    './icon.png',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css',
     'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap',
     'https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js',
@@ -10,11 +12,16 @@ const ASSETS_TO_CACHE = [
 ];
 
 self.addEventListener('install', (event) => {
+    // Item a item: um CDN fora do ar não derruba a instalação inteira
     event.waitUntil(
-        caches.open(CACHE_NAME)
-            .then((cache) => cache.addAll(ASSETS_TO_CACHE))
-            .then(() => self.skipWaiting())
+        caches.open(CACHE_NAME).then((cache) =>
+            Promise.allSettled(ASSETS_TO_CACHE.map((asset) => cache.add(asset)))
+        )
     );
+});
+
+self.addEventListener('message', (event) => {
+    if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -46,8 +53,19 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
+    // Cache primeiro, atualizando em segundo plano
     event.respondWith(
-        caches.match(event.request)
-            .then((response) => response || fetch(event.request))
+        caches.match(event.request).then((cached) => {
+            const network = fetch(event.request)
+                .then((response) => {
+                    if (response.ok || response.type === 'opaque') {
+                        const clone = response.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+                    }
+                    return response;
+                })
+                .catch(() => cached);
+            return cached || network;
+        })
     );
 });
