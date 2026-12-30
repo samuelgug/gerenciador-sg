@@ -197,6 +197,9 @@
             <button onclick="app.navigate('finance')"><i class="fas fa-wallet"></i> Financeiro</button>
             <button onclick="app.navigate('calendar')"><i class="fas fa-calendar-alt"></i> Agenda</button>
             <button onclick="app.navigate('contracts')"><i class="fas fa-file-contract"></i> Contratos</button>
+            <button onclick="app.exportBackup()"><i class="fas fa-download"></i> Exportar Backup</button>
+            <button onclick="document.getElementById('backup-file-input').click()"><i class="fas fa-upload"></i> Importar Backup</button>
+            <input type="file" id="backup-file-input" accept="application/json,.json" style="display:none;" onchange="app.importBackup(event)">
         </nav>
     </aside>
 
@@ -1469,6 +1472,60 @@
                 `).join('');
             },
             
+            // --- BACKUP ---
+            exportBackup() {
+                const now = new Date();
+                const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                const payload = {
+                    app: 'gerenciador-sg',
+                    version: 1,
+                    exportedAt: now.toISOString(),
+                    data: Store.data
+                };
+                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `gerenciador-sg-backup-${dateStr}.json`;
+                link.click();
+                URL.revokeObjectURL(url);
+                this.showToast('Backup exportado');
+            },
+            async importBackup(event) {
+                const file = event.target.files[0];
+                event.target.value = '';
+                if (!file) return;
+
+                let payload;
+                try {
+                    payload = JSON.parse(await file.text());
+                } catch {
+                    alert('Arquivo inválido: não é um JSON de backup do Gerenciador SG.');
+                    return;
+                }
+                const collections = ['clients', 'budgets', 'projects', 'transactions', 'schedules', 'services', 'combos'];
+                const data = payload?.data;
+                if (!data || collections.some(col => data[col] !== undefined && !Array.isArray(data[col]))) {
+                    alert('Arquivo inválido: estrutura de backup não reconhecida.');
+                    return;
+                }
+                const counts = collections.map(col => `${(data[col] || []).length} ${col}`).join(', ');
+                const total = collections.reduce((acc, col) => acc + (data[col] || []).length, 0);
+                if (!total) return alert('Backup vazio, nada para importar.');
+                if (!confirm(`Importar ${total} registro(s) (${counts})?\n\nRegistros com o mesmo ID serão sobrescritos. Nada será apagado.`)) return;
+
+                let imported = 0;
+                for (const col of collections) {
+                    for (const item of (data[col] || [])) {
+                        if (!item || typeof item !== 'object') continue;
+                        await Store.add(col, { ...item });
+                        imported++;
+                    }
+                }
+                this.renderAll();
+                this.showToast(`Backup importado: ${imported} registro(s)`);
+            },
+
             // --- MODAL GERAL ---
             openModal(id, extra=null) {
                 const modal = document.getElementById(id);
