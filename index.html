@@ -618,31 +618,63 @@
                 combos: []
             },
             currentDate: new Date(),
-            
+            collections: ['clients', 'budgets', 'projects', 'transactions', 'schedules', 'services', 'combos'],
+            unsubscribers: [],
+            renderTimer: null,
+
+            scheduleRender() {
+                clearTimeout(this.renderTimer);
+                this.renderTimer = setTimeout(() => app.renderAll(), 50);
+            },
+
             async init() {
+                if (this.unsubscribers.length) return;
+
+                // Offline: abre com os dados do aparelho e enfileira alterações
                 try {
-                    const collections = ['clients', 'budgets', 'projects', 'transactions', 'schedules', 'services', 'combos'];
-                    const promises = collections.map(col => db.collection(col).get());
-                    const snapshots = await Promise.all(promises);
-
-                    snapshots.forEach((snap, index) => {
-                        const colName = collections[index];
-                        Store.data[colName] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-                    });
-
-                    app.renderAll();
-                    app.showToast("Sincronizado com Firebase", "success");
+                    await db.enablePersistence({ synchronizeTabs: true });
                 } catch (error) {
-                    console.error("Erro ao carregar dados:", error);
-                    app.showToast("Erro ao carregar dados. Verifique a Configuração do Firebase.", "danger");
+                    // failed-precondition: outra aba antiga aberta
+                    // unimplemented: navegador sem suporte
+                    console.warn('Persistência offline indisponível:', error.code || error);
                 }
+
+                let loaded = 0;
+                let fromCache = false;
+                this.unsubscribers = this.collections.map(col => db.collection(col).onSnapshot(
+                    (snap) => {
+                        Store.data[col] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                        if (snap.metadata.fromCache) fromCache = true;
+                        loaded++;
+                        this.scheduleRender();
+                        if (loaded === this.collections.length) {
+                            app.showToast(fromCache
+                                ? 'Dados do aparelho carregados. Sincroniza quando houver internet.'
+                                : 'Sincronizado com Firebase', 'success');
+                        }
+                    },
+                    (error) => {
+                        console.error(`Erro ao escutar ${col}:`, error);
+                        app.showToast('Erro ao sincronizar dados. Confira sua conexão e o login.', 'danger');
+                    }
+                ));
+            },
+
+            // Chamar no logout para parar de escutar as coleções
+            stop() {
+                this.unsubscribers.forEach(unsub => unsub());
+                this.unsubscribers = [];
+                clearTimeout(this.renderTimer);
+                for (const col of this.collections) Store.data[col] = [];
             },
 
             async add(collection, item) {
                 if(!item.id) item.id = Utils.generateId();
                 const { id, ...data } = item;
                 await db.collection(collection).doc(id).set(data);
-                Store.data[collection].push(item); 
+                const idx = Store.data[collection].findIndex(x => x.id === id);
+                if (idx === -1) Store.data[collection].push(item);
+                else Store.data[collection][idx] = item;
                 return item;
             },
             
@@ -662,6 +694,25 @@
                 const ref = storage.ref(path);
                 await ref.put(file);
                 return await ref.getDownloadURL();
+            },
+
+            // Sem reescrever a lista inteira: um aparelho não apaga o upload do outro
+            async addProjectFile(projectId, fileMeta) {
+                await db.collection('projects').doc(projectId).update({
+                    files: firebase.firestore.FieldValue.arrayUnion(fileMeta)
+                });
+                const project = Store.data.projects.find(p => p.id === projectId);
+                if (project && !(project.files || []).some(f => f.id === fileMeta.id)) {
+                    project.files = [...(project.files || []), fileMeta];
+                }
+            },
+
+            async removeProjectFile(projectId, fileMeta) {
+                await db.collection('projects').doc(projectId).update({
+                    files: firebase.firestore.FieldValue.arrayRemove(fileMeta)
+                });
+                const project = Store.data.projects.find(p => p.id === projectId);
+                if (project) project.files = (project.files || []).filter(f => f.id !== fileMeta.id);
             }
         };
 
@@ -1208,9 +1259,7 @@
                 
                 try {
                     const url = await Store.uploadFile(file, path);
-                    const p = Store.data.projects.find(x => x.id === this.currentProjectId);
-                    const files = [...(p.files || []), { id: Utils.generateId(), name: file.name, url: url }];
-                    await Store.update('projects', this.currentProjectId, { files });
+                    await Store.addProjectFile(this.currentProjectId, { id: Utils.generateId(), name: file.name, url: url });
                     this.renderProjects();
                     this.openProjectDetails(this.currentProjectId); // Re-render
                 } catch (error) {
@@ -1233,8 +1282,7 @@
                             console.warn('Falha ao excluir arquivo no Storage:', err);
                         }
                     }
-                    const updatedFiles = files.filter(f => f.id !== fileId);
-                    await Store.update('projects', this.currentProjectId, { files: updatedFiles });
+                    if (target) await Store.removeProjectFile(this.currentProjectId, target);
                     this.renderProjects();
                     this.openProjectDetails(this.currentProjectId);
                 }
@@ -1533,6 +1581,13 @@
             if (e.key === 'Enter') {
                 checkPassword();
             }
+        });
+
+        window.addEventListener('offline', () => {
+            app.showToast('Sem internet. Você pode continuar usando; sincroniza quando voltar.', 'warning');
+        });
+        window.addEventListener('online', () => {
+            app.showToast('Internet de volta. Sincronizando...', 'success');
         });
 
         // Inicialização de Scripts (Service Worker)
