@@ -8,7 +8,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function isOwner() {
       return request.auth != null
-        && request.auth.uid == "COLE_O_UID_DO_SAMUEL_AQUI";
+        && request.auth.uid == "D7pitNasFUMLbj1BEHfDAuK2wae2";
     }
 
     match /clients/{docId} { allow read, write: if isOwner(); }

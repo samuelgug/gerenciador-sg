@@ -7,7 +7,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     function isOwner() {
       return request.auth != null
-        && request.auth.uid == "COLE_O_UID_DO_SAMUEL_AQUI";
+        && request.auth.uid == "D7pitNasFUMLbj1BEHfDAuK2wae2";
     }
 
     match /projects/{allPaths=**} {
