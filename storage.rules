@@ -1,0 +1,22 @@
+rules_version = '2';
+
+// Acesso restrito ao dono do Gerenciador SG.
+// Antes de publicar, troque o texto abaixo pelo mesmo UID usado em
+// firestore.rules. Enquanto o texto não for trocado, ninguém acessa.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.uid == "D7pitNasFUMLbj1BEHfDAuK2wae2";
+    }
+
+    match /projects/{allPaths=**} {
+      allow read, write: if isOwner();
+    }
+
+    // Bloqueia qualquer outro caminho por padrão
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

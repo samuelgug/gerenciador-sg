@@ -1,0 +1,27 @@
+rules_version = '2';
+
+// Acesso restrito ao dono do Gerenciador SG.
+// Antes de publicar, troque o texto abaixo pelo UID do usuário criado em
+// Firebase Console > Authentication > Users. Enquanto o texto não for
+// trocado, ninguém acessa (a regra falha fechada, do lado seguro).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.uid == "D7pitNasFUMLbj1BEHfDAuK2wae2";
+    }
+
+    match /clients/{docId} { allow read, write: if isOwner(); }
+    match /budgets/{docId} { allow read, write: if isOwner(); }
+    match /projects/{docId} { allow read, write: if isOwner(); }
+    match /transactions/{docId} { allow read, write: if isOwner(); }
+    match /schedules/{docId} { allow read, write: if isOwner(); }
+    match /services/{docId} { allow read, write: if isOwner(); }
+    match /combos/{docId} { allow read, write: if isOwner(); }
+
+    // Bloqueia qualquer outra coleção por padrão
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

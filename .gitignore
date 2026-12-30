@@ -1,0 +1,11 @@
+# Segredos e credenciais locais (NUNCA enviar para o GitHub)
+.env
+.env.*
+!.env.example
+.dev.vars
+*.dev.vars
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+
+node_modules/
