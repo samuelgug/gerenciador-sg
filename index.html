@@ -197,6 +197,7 @@
             <button onclick="app.navigate('finance')"><i class="fas fa-wallet"></i> Financeiro</button>
             <button onclick="app.navigate('calendar')"><i class="fas fa-calendar-alt"></i> Agenda</button>
             <button onclick="app.navigate('contracts')"><i class="fas fa-file-contract"></i> Contratos</button>
+            <button onclick="app.openCompanySettings()"><i class="fas fa-building"></i> Dados da Empresa</button>
         </nav>
     </aside>
 
@@ -513,8 +514,35 @@
                     <p>Valor Final</p>
                     <h2 id="budget-final-val">R$ 0,00</h2>
                 </div>
+                <div style="display:flex; gap:10px;">
+                    <div class="form-group" style="flex:1"><label>Validade</label><input type="date" id="budget-valid-until"></div>
+                    <div class="form-group" style="flex:2"><label>Condições de Pagamento</label><input type="text" id="budget-payment-terms" placeholder="Ex.: 50% na aprovação e 50% na entrega, via Pix"></div>
+                </div>
                 <div class="form-group"><label>Obs</label><textarea id="budget-notes"></textarea></div>
                 <button type="submit" class="btn btn-primary" style="width: 100%">Gerar Orçamento</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL DADOS DA EMPRESA -->
+    <div id="modal-company" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-header">
+                <h3>Dados da Empresa</h3>
+                <button class="close-modal" onclick="app.closeModal('modal-company')">&times;</button>
+            </div>
+            <form onsubmit="app.saveCompanySettings(event)">
+                <div class="form-group"><label>Nome da empresa</label><input type="text" id="company-name" required></div>
+                <div class="form-group"><label>CNPJ ou CPF</label><input type="text" id="company-doc"></div>
+                <div style="display:flex; gap:10px;">
+                    <div class="form-group" style="flex:1"><label>Telefone / WhatsApp</label><input type="text" id="company-phone"></div>
+                    <div class="form-group" style="flex:1"><label>E-mail</label><input type="email" id="company-email"></div>
+                </div>
+                <div class="form-group"><label>Endereço</label><input type="text" id="company-address"></div>
+                <div class="form-group"><label>Condições de pagamento padrão</label><input type="text" id="company-payment-terms" placeholder="Ex.: 50% na aprovação e 50% na entrega, via Pix"></div>
+                <div class="form-group"><label>Validade padrão do orçamento (dias)</label><input type="number" id="company-validity-days" min="1" value="15"></div>
+                <small style="color:var(--text-secondary); display:block; margin-bottom:15px;">Guardado neste aparelho e usado no orçamento, contrato e recibo.</small>
+                <button type="submit" class="btn btn-primary" style="width: 100%">Salvar</button>
             </form>
         </div>
     </div>
@@ -713,6 +741,81 @@
                 t.innerHTML = `<i class="fas ${icon.cls}" style="color:${icon.color}"></i> ${msg}`;
                 document.getElementById('toast-container').appendChild(t);
                 setTimeout(() => t.remove(), 3000);
+            },
+
+            // --- EMPRESA E DOCUMENTOS ---
+            companySettings() {
+                const defaults = { name: 'SG Multimídia', doc: '', phone: '', email: '', address: '', paymentTerms: '', validityDays: 15 };
+                try {
+                    return { ...defaults, ...JSON.parse(localStorage.getItem('sg-company') || '{}') };
+                } catch {
+                    return defaults;
+                }
+            },
+            openCompanySettings() {
+                const c = this.companySettings();
+                document.getElementById('company-name').value = c.name || '';
+                document.getElementById('company-doc').value = c.doc || '';
+                document.getElementById('company-phone').value = c.phone || '';
+                document.getElementById('company-email').value = c.email || '';
+                document.getElementById('company-address').value = c.address || '';
+                document.getElementById('company-payment-terms').value = c.paymentTerms || '';
+                document.getElementById('company-validity-days').value = c.validityDays || 15;
+                this.openModal('modal-company');
+            },
+            saveCompanySettings(e) {
+                e.preventDefault();
+                const data = {
+                    name: document.getElementById('company-name').value.trim() || 'SG Multimídia',
+                    doc: document.getElementById('company-doc').value.trim(),
+                    phone: document.getElementById('company-phone').value.trim(),
+                    email: document.getElementById('company-email').value.trim(),
+                    address: document.getElementById('company-address').value.trim(),
+                    paymentTerms: document.getElementById('company-payment-terms').value.trim(),
+                    validityDays: Math.max(1, parseInt(document.getElementById('company-validity-days').value) || 15)
+                };
+                localStorage.setItem('sg-company', JSON.stringify(data));
+                this.closeModal('modal-company');
+                this.showToast('Dados da empresa salvos');
+            },
+            escDoc(value) {
+                return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+                    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+                }[c]));
+            },
+            budgetNumber(b) {
+                return b.number ? String(b.number).padStart(4, '0') : String(b.id).slice(-4);
+            },
+            docHeader(title, number) {
+                const c = this.companySettings();
+                const lines = [c.doc, c.phone, c.email, c.address].filter(Boolean).map(v => this.escDoc(v)).join(' · ');
+                return `<div style="text-align:center; border-bottom:2px solid #8257e5; padding-bottom:12px; margin-bottom:20px;">
+                    <h1 style="margin:0; color:#8257e5;">${this.escDoc(c.name)}</h1>
+                    ${lines ? `<p style="margin:4px 0;">${lines}</p>` : ''}
+                    <h2 style="margin:10px 0 0;">${title}${number ? ` Nº ${number}` : ''}</h2>
+                </div>`;
+            },
+            docClient(client, fallbackName) {
+                if (!client) return `<p><strong>Cliente:</strong> ${this.escDoc(fallbackName || '')}</p>`;
+                const lines = [client.doc, client.phone, client.email].filter(Boolean).map(v => this.escDoc(v)).join(' · ');
+                return `<p><strong>Cliente:</strong> ${this.escDoc(client.name)}${lines ? `<br>${lines}` : ''}</p>`;
+            },
+            docItemsTable(items) {
+                const rows = (items || []).map(i => {
+                    const qty = parseFloat(i.qty) > 0 ? parseFloat(i.qty) : 1;
+                    return `<tr><td>${this.escDoc(i.name)}</td><td style="text-align:center;">${qty.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}</td><td style="text-align:right;">${Utils.formatCurrency(i.price)}</td><td style="text-align:right;">${Utils.formatCurrency(i.price * qty)}</td></tr>`;
+                }).join('');
+                return `<table style="width:100%; border-collapse:collapse;">
+                    <thead><tr><th style="text-align:left; border-bottom:1px solid #999;">Item</th><th style="border-bottom:1px solid #999;">Qtd</th><th style="text-align:right; border-bottom:1px solid #999;">Preço unit.</th><th style="text-align:right; border-bottom:1px solid #999;">Subtotal</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>`;
+            },
+            docSignatures(clientName) {
+                const c = this.companySettings();
+                return `<div style="display:flex; gap:40px; margin-top:60px;">
+                    <div style="flex:1; text-align:center;"><p>___________________________</p><p>${this.escDoc(c.name)}</p></div>
+                    <div style="flex:1; text-align:center;"><p>___________________________</p><p>${this.escDoc(clientName || 'Cliente')}</p></div>
+                </div>`;
             },
 
             // --- SERVIÇOS ---
@@ -952,6 +1055,13 @@
                     select.innerHTML += `</optgroup>`;
                 }
 
+                const company = this.companySettings();
+                const validUntil = new Date();
+                validUntil.setDate(validUntil.getDate() + (company.validityDays || 15));
+                document.getElementById('budget-valid-until').value =
+                    `${validUntil.getFullYear()}-${String(validUntil.getMonth() + 1).padStart(2, '0')}-${String(validUntil.getDate()).padStart(2, '0')}`;
+                document.getElementById('budget-payment-terms').value = company.paymentTerms || '';
+
                 const cSelect = document.getElementById('budget-client');
                 cSelect.innerHTML = '<option value="">Selecione...</option>';
                 Store.data.clients.forEach(c => cSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`);
@@ -1032,12 +1142,16 @@
                 const client = Store.data.clients.find(c => c.id == clientId);
                 if (!client) return alert('Selecione um cliente válido.');
 
+                const nextNumber = Store.data.budgets.reduce((max, x) => Math.max(max, x.number || 0), 0) + 1;
                 const b = {
+                    number: nextNumber,
                     clientId: clientId,
                     clientName: client.name,
                     items: [...this.tempBudgetItems],
                     finalPrice: this.calculateBudgetTotal(),
                     status: 'pending',
+                    validUntil: document.getElementById('budget-valid-until').value || null,
+                    paymentTerms: document.getElementById('budget-payment-terms').value.trim(),
                     notes: document.getElementById('budget-notes').value,
                     createdAt: new Date().toISOString()
                 };
@@ -1084,12 +1198,27 @@
                 }
             },
 
+            async setBudgetStatus(id, status) {
+                await Store.update('budgets', id, { status });
+                this.renderBudgets();
+                this.renderDashboard();
+                this.showToast(status === 'rejected' ? 'Orçamento recusado' : 'Orçamento reaberto');
+            },
+
             sendWhatsapp(id) {
                 const b = Store.data.budgets.find(bud => bud.id === id);
                 if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 if (!client || !client.phone) return alert('Cliente sem telefone cadastrado.');
-                const msg = `Olá ${client.name}, segue o orçamento. Valor: ${Utils.formatCurrency(b.finalPrice)}.`;
+                const itemsText = b.items.map(i => {
+                    const qty = parseFloat(i.qty) > 0 ? parseFloat(i.qty) : 1;
+                    return `- ${qty.toLocaleString('pt-BR', { maximumFractionDigits: 2 })} x ${i.name}: ${Utils.formatCurrency(i.price * qty)}`;
+                }).join('\n');
+                const extra = [
+                    b.validUntil ? `Validade: ${Utils.formatDate(b.validUntil)}` : '',
+                    b.paymentTerms ? `Pagamento: ${b.paymentTerms}` : ''
+                ].filter(Boolean).join('\n');
+                const msg = `Olá ${client.name}, segue o orçamento nº ${this.budgetNumber(b)}:\n${itemsText}\nValor total: ${Utils.formatCurrency(b.finalPrice)}${extra ? `\n${extra}` : ''}`;
                 const url = `https://wa.me/55${client.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
                 window.open(url, '_blank');
             },
@@ -1100,15 +1229,16 @@
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 const clientName = client ? client.name : b.clientName;
                 
-                const itemsList = b.items.map(i => `<li>${i.name}: ${Utils.formatCurrency(i.price)}</li>`).join('');
-
+                const created = b.createdAt ? Utils.formatDate(b.createdAt.slice(0, 10)) : '-';
                 this.printDoc(`
-                    <h2>Orçamento #${b.id.slice(-4)}</h2>
-                    <p><strong>Cliente:</strong> ${clientName}</p>
-                    <hr>
-                    <ul>${itemsList}</ul>
-                    <h3>Valor Total: ${Utils.formatCurrency(b.finalPrice)}</h3>
-                    <p>${b.notes || ''}</p>
+                    ${this.docHeader('ORÇAMENTO', this.budgetNumber(b))}
+                    ${this.docClient(client, clientName)}
+                    <p><strong>Data:</strong> ${created}${b.validUntil ? ` · <strong>Validade:</strong> ${Utils.formatDate(b.validUntil)}` : ''}</p>
+                    ${this.docItemsTable(b.items)}
+                    <h3 style="text-align:right;">Valor Total: ${Utils.formatCurrency(b.finalPrice)}</h3>
+                    ${b.paymentTerms ? `<p><strong>Condições de pagamento:</strong> ${this.escDoc(b.paymentTerms)}</p>` : ''}
+                    ${b.notes ? `<p><strong>Observações:</strong> ${this.escDoc(b.notes)}</p>` : ''}
+                    ${this.docSignatures(clientName)}
                 `);
             },
 
@@ -1120,9 +1250,26 @@
                     let summary = b.items.map(i => i.name).slice(0, 2).join(', ');
                     if(b.items.length > 2) summary += '...';
 
+                    const now = new Date();
+                    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                    const expired = b.status === 'pending' && b.validUntil && b.validUntil < today;
+                    const statusLabel = b.status === 'approved' ? 'Aprovado'
+                        : b.status === 'rejected' ? 'Recusado'
+                        : expired ? 'Vencido' : 'Pendente';
+                    const statusClass = b.status === 'approved' ? 'badge-approved'
+                        : (b.status === 'rejected' || expired) ? 'badge-rejected' : 'badge-pending';
+
                     let actionBtns = '';
                     if(b.status === 'pending') {
-                        actionBtns = `<button class="btn btn-sm btn-success" onclick="app.approveBudget('${b.id}')">Aprovar</button>`;
+                        actionBtns = `
+                            <button class="btn btn-sm btn-success" onclick="app.approveBudget('${b.id}')">Aprovar</button>
+                            <button class="btn btn-sm btn-outline" onclick="app.sendWhatsapp('${b.id}')"><i class="fab fa-whatsapp"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.printBudget('${b.id}')"><i class="fas fa-file-pdf"></i></button>
+                            <button class="btn btn-sm btn-danger" onclick="app.setBudgetStatus('${b.id}', 'rejected')">Recusar</button>`;
+                    } else if(b.status === 'rejected') {
+                        actionBtns = `
+                            <button class="btn btn-sm btn-outline" onclick="app.printBudget('${b.id}')"><i class="fas fa-file-pdf"></i></button>
+                            <button class="btn btn-sm btn-outline" onclick="app.setBudgetStatus('${b.id}', 'pending')">Reabrir</button>`;
                     } else {
                         actionBtns = `
                             <button class="btn btn-sm btn-outline" onclick="app.sendWhatsapp('${b.id}')"><i class="fab fa-whatsapp"></i></button>
@@ -1135,11 +1282,11 @@
 
                     return `
                         <tr>
-                            <td>#${b.id.slice(-4)}</td>
+                            <td>#${this.budgetNumber(b)}</td>
                             <td>${b.clientName}</td>
                             <td>${summary}</td>
                             <td>${Utils.formatCurrency(b.finalPrice)}</td>
-                            <td><span class="badge ${b.status==='approved'?'badge-approved':'badge-pending'}">${b.status==='approved'?'Aprovado':'Pendente'}</span></td>
+                            <td><span class="badge ${statusClass}">${statusLabel}</span>${b.validUntil ? `<br><small style="color:var(--text-secondary)">até ${Utils.formatDate(b.validUntil)}</small>` : ''}</td>
                             <td>
                                 <div style="display:flex; gap:5px; flex-wrap:wrap;">${actionBtns}</div>
                                 <button class="btn btn-sm btn-danger" onclick="app.deleteBudget('${b.id}')"><i class="fas fa-trash"></i></button>
@@ -1325,7 +1472,16 @@
                         val: b.finalPrice,
                         date: new Date().toISOString().split('T')[0]
                     });
-                    this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${b.clientName}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p>`);
+                    const client = Store.data.clients.find(c => c.id == b.clientId);
+                    const today = new Date();
+                    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+                    this.printDoc(`
+                        ${this.docHeader('RECIBO', this.budgetNumber(b))}
+                        <p>Recebemos de <strong>${this.escDoc(b.clientName)}</strong>${client?.doc ? `, documento ${this.escDoc(client.doc)}` : ''}, a quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong>, referente aos serviços abaixo:</p>
+                        ${this.docItemsTable(b.items)}
+                        <p><strong>Data:</strong> ${Utils.formatDate(todayStr)}</p>
+                        ${this.docSignatures(b.clientName)}
+                    `);
                     this.renderFinance();
                     this.renderDashboard();
                 }
@@ -1394,7 +1550,7 @@
                 const futureEvents = Store.data.schedules.filter(s => s.date >= new Date().toISOString().split('T')[0]).sort((a,b) => new Date(a.date) - new Date(b.date));
                 document.getElementById('schedule-list').innerHTML = futureEvents.length ? futureEvents.map(s => `
                     <div style="border-bottom:1px solid var(--border); padding:10px; display:flex; justify-content:space-between; align-items:center;">
-                        <div><strong>${Utils.formatDate(s.date)}</strong> - ${s.service}<br><small>${Store.data.clients.find(c=>c.id==s.clientId)?.name}</small></div>
+                        <div><strong>${Utils.formatDate(s.date)}${s.time ? ` às ${s.time}` : ''}</strong> - ${s.service}<br><small>${Store.data.clients.find(c=>c.id==s.clientId)?.name || ''}${s.duration ? ` · ${s.duration}h` : ''}</small></div>
                         <div style="display:flex; gap:5px;">
                             <button class="btn btn-sm btn-outline" onclick="app.editSchedule('${s.id}')"><i class="fas fa-edit"></i></button>
                             <button class="btn btn-sm btn-danger" onclick="app.deleteSchedule('${s.id}')"><i class="fas fa-trash"></i></button>
@@ -1423,6 +1579,23 @@
             },
             async saveSchedule(e) {
                 e.preventDefault();
+                const toMinutes = (time) => {
+                    const [h, m] = String(time || '0:0').split(':').map(Number);
+                    return (h || 0) * 60 + (m || 0);
+                };
+                const newDate = document.getElementById('sched-date').value;
+                const newStart = toMinutes(document.getElementById('sched-time').value);
+                const newEnd = newStart + (parseFloat(document.getElementById('sched-duration').value) || 1) * 60;
+                const conflict = Store.data.schedules.find(s => {
+                    if (s.id === this.editingScheduleId || s.date !== newDate || !s.time) return false;
+                    const start = toMinutes(s.time);
+                    const end = start + (parseFloat(s.duration) || 1) * 60;
+                    return newStart < end && start < newEnd;
+                });
+                if (conflict) {
+                    const clientName = Store.data.clients.find(c => c.id == conflict.clientId)?.name || 'outro cliente';
+                    if (!confirm(`Conflito de horário: já existe "${conflict.service}" com ${clientName} às ${conflict.time} nesse dia. Agendar mesmo assim?`)) return;
+                }
                 const data = {
                     clientId: document.getElementById('sched-client').value,
                     service: document.getElementById('sched-service').value,
@@ -1460,7 +1633,23 @@
                 if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 const clientName = client ? client.name : b.clientName;
-                this.printDoc(`<h2>CONTRATO</h2><p><strong>CONTRATANTE:</strong> ${clientName}</p><p><strong>SERVIÇO:</strong> ${b.items.map(i=>i.name).join(', ')}</p><p><strong>VALOR:</strong> ${Utils.formatCurrency(b.finalPrice)}</p><br><br><p>______________________</p><p>Assinatura</p>`);
+                const company = this.companySettings();
+                const project = Store.data.projects.find(p => p.budgetId === b.id);
+                const today = new Date();
+                const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+                this.printDoc(`
+                    ${this.docHeader('CONTRATO DE PRESTAÇÃO DE SERVIÇOS', this.budgetNumber(b))}
+                    <p><strong>CONTRATADA:</strong> ${this.escDoc(company.name)}${company.doc ? `, documento ${this.escDoc(company.doc)}` : ''}${company.address ? `, ${this.escDoc(company.address)}` : ''}.</p>
+                    <p><strong>CONTRATANTE:</strong> ${this.escDoc(clientName)}${client?.doc ? `, documento ${this.escDoc(client.doc)}` : ''}${client?.phone ? `, telefone ${this.escDoc(client.phone)}` : ''}${client?.email ? `, e-mail ${this.escDoc(client.email)}` : ''}.</p>
+                    <h3>Objeto</h3>
+                    ${this.docItemsTable(b.items)}
+                    <h3>Valor e pagamento</h3>
+                    <p>Valor total de <strong>${Utils.formatCurrency(b.finalPrice)}</strong>.${b.paymentTerms ? ` Condições: ${this.escDoc(b.paymentTerms)}.` : ''}</p>
+                    ${project?.dueDate ? `<p><strong>Prazo de entrega:</strong> ${Utils.formatDate(project.dueDate)}.</p>` : ''}
+                    ${b.notes ? `<h3>Observações</h3><p>${this.escDoc(b.notes)}</p>` : ''}
+                    <p style="margin-top:30px;">Data: ${Utils.formatDate(todayStr)}</p>
+                    ${this.docSignatures(clientName)}
+                `);
             },
             renderContracts() {
                 const approved = Store.data.budgets.filter(b => b.status === 'approved');
