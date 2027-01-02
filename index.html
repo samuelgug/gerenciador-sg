@@ -231,7 +231,7 @@
                 <div style="display: flex; gap: 10px; margin-top: 15px; flex-wrap: wrap;">
                     <button class="btn btn-primary" onclick="app.prepareAddClient()">Novo Cliente</button>
                     <button class="btn btn-primary" onclick="app.openModalBudget()">Novo Orçamento</button>
-                    <button class="btn btn-outline" onclick="app.selectDate(new Date().toISOString().split('T')[0])">Agendar Hoje</button>
+                    <button class="btn btn-outline" onclick="app.selectDate(Utils.todayLocal())">Agendar Hoje</button>
                 </div>
             </div>
         </section>
@@ -384,7 +384,7 @@
                     </div>
                 </div>
                 <div class="calendar-sidebar">
-                    <button class="btn btn-primary" style="width: 100%; margin-bottom: 20px;" onclick="app.selectDate(new Date().toISOString().split('T')[0])">Novo Agendamento</button>
+                    <button class="btn btn-primary" style="width: 100%; margin-bottom: 20px;" onclick="app.selectDate(Utils.todayLocal())">Novo Agendamento</button>
                     <div class="card">
                         <h4>Próximos Eventos</h4>
                         <div id="schedule-list" style="display:flex; flex-direction:column; gap:10px; margin-top:10px;"></div>
@@ -500,14 +500,16 @@
                     <label style="display:block; margin-bottom:5px;">Adicionar Serviço ou Combo</label>
                     <div style="display:flex; gap:10px;">
                         <select id="budget-item-select" style="flex:2"></select>
+                        <input type="number" id="budget-item-qty" value="1" min="0.01" step="0.01" title="Quantidade" aria-label="Quantidade" style="width:90px; background-color: var(--bg-body); border: 1px solid var(--border); color: var(--text-primary); padding: 10px; border-radius: 6px;">
                         <button type="button" class="btn btn-primary" onclick="app.addItemToBudget()">Adicionar</button>
                     </div>
+                    <small style="color:var(--text-secondary);">Quantidade: horas, faixas, imagens, vídeos ou pacotes.</small>
                 </div>
 
                 <!-- Tabela de Itens Selecionados -->
                 <div style="margin-bottom: 15px;">
                     <table class="budget-items-table">
-                        <thead><tr><th>Item</th><th>Preço</th><th>Ação</th></tr></thead>
+                        <thead><tr><th>Item</th><th>Qtd</th><th>Preço unit.</th><th>Subtotal</th><th>Ação</th></tr></thead>
                         <tbody id="budget-items-tbody"></tbody>
                     </table>
                     <p id="empty-budget-msg" style="text-align:center; color:var(--text-secondary); font-size:0.9rem;">Nenhum item adicionado</p>
@@ -617,7 +619,19 @@
                 let clean = str.replace('R$ ', '').replace(/\./g, '').replace(',', '.');
                 return parseFloat(clean) || 0;
             },
-            generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+            generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); },
+            // Data de hoje no fuso do aparelho (toISOString é UTC e vira o dia às 21h no Brasil)
+            todayLocal(date = new Date()) {
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+            },
+            currentMonthLocal() { return this.todayLocal().slice(0, 7); },
+            itemQty(item) {
+                const q = parseFloat(item?.qty);
+                return Number.isFinite(q) && q > 0 ? q : 1;
+            },
+            itemSubtotal(item) { return (parseFloat(item?.price) || 0) * this.itemQty(item); },
+            formatQty(q) { return Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 2 }); }
         };
 
         // =================================================================
@@ -684,6 +698,9 @@
             editingClientId: null,
             editingScheduleId: null,
             currentProjectId: null,
+            busyBudgetActions: {},
+            savingBudget: false,
+            savingTransaction: false,
 
             initializing: false,
             authGeneration: 0,
@@ -1001,13 +1018,23 @@
                 if(type === 'service') item = Store.data.services.find(x => x.id == id);
                 if(type === 'combo') item = Store.data.combos.find(x => x.id == id);
 
+                const qtyInput = document.getElementById('budget-item-qty');
+                const qty = parseFloat(qtyInput?.value);
+                if (!Number.isFinite(qty) || qty <= 0) {
+                    alert('Informe uma quantidade maior que zero.');
+                    qtyInput?.focus();
+                    return;
+                }
+
                 if(item) {
                     this.tempBudgetItems.push({
                         type: type,
                         id: item.id,
                         name: item.name,
-                        price: item.price || item.totalPrice
+                        price: item.price || item.totalPrice,
+                        qty: qty
                     });
+                    if (qtyInput) qtyInput.value = '1';
                     this.renderBudgetItems();
                     this.calculateBudgetTotal();
                 }
@@ -1031,7 +1058,9 @@
                     tbody.innerHTML = this.tempBudgetItems.map((item, idx) => `
                         <tr>
                             <td>${item.name} <span style="font-size:0.8em; opacity:0.7">(${item.type === 'combo' ? 'Combo' : 'Serviço'})</span></td>
+                            <td>${Utils.formatQty(Utils.itemQty(item))}</td>
                             <td>${Utils.formatCurrency(item.price)}</td>
+                            <td>${Utils.formatCurrency(Utils.itemSubtotal(item))}</td>
                             <td><button type="button" class="btn btn-sm btn-danger" onclick="app.removeItemFromBudget(${idx})">&times;</button></td>
                         </tr>
                     `).join('');
@@ -1044,7 +1073,7 @@
                     return 0;
                 }
                 
-                const subtotal = this.tempBudgetItems.reduce((acc, item) => acc + item.price, 0);
+                const subtotal = this.tempBudgetItems.reduce((acc, item) => acc + Utils.itemSubtotal(item), 0);
                 const discType = document.getElementById('budget-discount-type').value;
                 const discVal = parseFloat(document.getElementById('budget-discount-val').value) || 0;
 
@@ -1059,6 +1088,7 @@
 
             async saveBudget(e) {
                 e.preventDefault();
+                if (this.savingBudget) return;
                 if(this.tempBudgetItems.length === 0) return alert('Adicione pelo menos um serviço ou combo.');
 
                 const clientId = document.getElementById('budget-client').value;
@@ -1075,7 +1105,12 @@
                     createdAt: new Date().toISOString()
                 };
                 
-                await Store.add('budgets', b);
+                this.savingBudget = true;
+                try {
+                    await Store.add('budgets', b);
+                } finally {
+                    this.savingBudget = false;
+                }
                 this.closeModal('modal-budget');
                 this.renderBudgets();
                 this.renderDashboard();
@@ -1095,25 +1130,46 @@
                 }
             },
             
-            async approveBudget(id) {
+            async approveBudget(id, btn = null) {
                 const b = Store.data.budgets.find(x => x.id === id);
-                if(b) {
-                    await Store.update('budgets', id, { status: 'approved' });
+                if (!b || this.busyBudgetActions[id]) return;
 
+                const existingProject = Store.data.projects.find(p => p.budgetId === id);
+                if (b.status === 'approved' || existingProject) {
+                    if (b.status !== 'approved') {
+                        await Store.update('budgets', id, { status: 'approved' });
+                    }
+                    this.renderBudgets();
+                    this.renderProjects();
+                    this.renderContracts();
+                    this.renderDashboard();
+                    this.showToast('Este orçamento já estava aprovado. Nenhum projeto novo foi criado.', 'warning');
+                    return;
+                }
+
+                this.busyBudgetActions[id] = true;
+                if (btn) btn.disabled = true;
+                try {
                     const p = {
                         budgetId: b.id,
                         clientName: b.clientName,
-                        service: b.items.length > 1 ? 'Pacote Misto' : b.items[0].name, 
+                        service: b.items.length > 1 ? 'Pacote Misto' : b.items[0].name,
                         status: 'not-started',
-                        files: [], 
+                        files: [],
                         notes: b.notes
                     };
+                    // Projeto primeiro: se algo falhar no meio, uma nova tentativa
+                    // encontra o projeto existente e só corrige o status.
                     await Store.add('projects', p);
+                    await Store.update('budgets', id, { status: 'approved' });
                     this.renderBudgets();
                     this.renderProjects();
                     this.renderContracts();
                     this.renderDashboard();
                     this.showToast('Aprovado! Projeto criado.');
+                } finally {
+                    delete this.busyBudgetActions[id];
+                    if (btn) btn.disabled = false;
                 }
             },
 
@@ -1122,7 +1178,8 @@
                 if (!b) return;
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 if (!client || !client.phone) return alert('Cliente sem telefone cadastrado.');
-                const msg = `Olá ${client.name}, segue o orçamento. Valor: ${Utils.formatCurrency(b.finalPrice)}.`;
+                const itemsText = b.items.map(i => `- ${Utils.formatQty(Utils.itemQty(i))} x ${i.name}: ${Utils.formatCurrency(Utils.itemSubtotal(i))}`).join('\n');
+                const msg = `Olá ${client.name}, segue o orçamento:\n${itemsText}\nValor total: ${Utils.formatCurrency(b.finalPrice)}.`;
                 const url = `https://wa.me/55${client.phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
                 window.open(url, '_blank');
             },
@@ -1133,7 +1190,7 @@
                 const client = Store.data.clients.find(c => c.id == b.clientId);
                 const clientName = client ? client.name : b.clientName;
                 
-                const itemsList = b.items.map(i => `<li>${i.name}: ${Utils.formatCurrency(i.price)}</li>`).join('');
+                const itemsList = b.items.map(i => `<li>${Utils.formatQty(Utils.itemQty(i))} x ${i.name} (${Utils.formatCurrency(i.price)}): ${Utils.formatCurrency(Utils.itemSubtotal(i))}</li>`).join('');
 
                 this.printDoc(`
                     <h2>Orçamento #${b.id.slice(-4)}</h2>
@@ -1155,14 +1212,14 @@
 
                     let actionBtns = '';
                     if(b.status === 'pending') {
-                        actionBtns = `<button class="btn btn-sm btn-success" onclick="app.approveBudget('${b.id}')">Aprovar</button>`;
+                        actionBtns = `<button class="btn btn-sm btn-success" onclick="app.approveBudget('${b.id}', this)">Aprovar</button>`;
                     } else {
                         actionBtns = `
                             <button class="btn btn-sm btn-outline" onclick="app.sendWhatsapp('${b.id}')"><i class="fab fa-whatsapp"></i></button>
                             <button class="btn btn-sm btn-outline" onclick="app.printBudget('${b.id}')"><i class="fas fa-file-pdf"></i></button>
                             <button class="btn btn-sm btn-outline" onclick="app.generateContract('${b.id}')"><i class="fas fa-file-signature"></i></button>
                             <button class="btn btn-sm btn-outline" onclick="app.openProjectFromBudget('${b.id}')"><i class="fas fa-folder-open"></i></button>
-                            <button class="btn btn-sm btn-primary" onclick="app.generateReceiptFromBudget('${b.id}')"><i class="fas fa-receipt"></i></button>
+                            <button class="btn btn-sm ${b.paidAt ? 'btn-outline' : 'btn-primary'}" title="${b.paidAt ? 'Recibo já gerado. Toque para reimprimir' : 'Gerar recibo e lançar no caixa'}" onclick="app.generateReceiptFromBudget('${b.id}', this)"><i class="fas ${b.paidAt ? 'fa-check' : 'fa-receipt'}"></i>${b.paidAt ? ' Pago' : ''}</button>
                         `;
                     }
 
@@ -1327,15 +1384,21 @@
             // --- FINANCEIRO ---
             async saveTransaction(e) {
                 e.preventDefault();
+                if (this.savingTransaction) return;
                 const t = {
                     type: document.getElementById('trans-type').value,
                     clientId: document.getElementById('trans-client').value || null,
                     desc: document.getElementById('trans-desc').value,
                     category: document.getElementById('trans-cat').value,
                     val: parseFloat(document.getElementById('trans-val').value),
-                    date: new Date().toISOString().split('T')[0]
+                    date: Utils.todayLocal()
                 };
-                await Store.add('transactions', t);
+                this.savingTransaction = true;
+                try {
+                    await Store.add('transactions', t);
+                } finally {
+                    this.savingTransaction = false;
+                }
                 this.closeModal('modal-transaction');
                 this.renderFinance();
                 this.renderDashboard();
@@ -1346,21 +1409,56 @@
                 this.renderFinance();
                 this.renderDashboard();
             },
-            async generateReceiptFromBudget(budgetId) {
+            printReceipt(b, paidAt) {
+                this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${b.clientName}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p><p>Data: ${Utils.formatDate(paidAt || Utils.todayLocal())}</p>`);
+            },
+            async generateReceiptFromBudget(budgetId, btn = null) {
                 const b = Store.data.budgets.find(x => x.id === budgetId);
-                if (!b) return;
-                if(confirm('Gerar recibo e baixar entrada no caixa?')) {
-                    await Store.add('transactions', {
+                if (!b || this.busyBudgetActions[budgetId]) return;
+
+                // Já pago: só reimprime, nunca lança outra receita.
+                const existingTx = Store.data.transactions.find(t => t.budgetId === budgetId)
+                    || (b.receiptTransactionId ? Store.data.transactions.find(t => t.id === b.receiptTransactionId) : null);
+                if (b.paidAt || existingTx) {
+                    if (!b.paidAt && existingTx) {
+                        await Store.update('budgets', budgetId, {
+                            paidAt: existingTx.date || Utils.todayLocal(),
+                            receiptTransactionId: existingTx.id
+                        });
+                        this.renderBudgets();
+                    }
+                    this.showToast('Recibo já gerado antes. Reimprimindo sem lançar de novo no caixa.', 'warning');
+                    this.printReceipt(b, b.paidAt || existingTx?.date);
+                    return;
+                }
+
+                if (!confirm('Gerar recibo e baixar entrada no caixa?')) return;
+
+                this.busyBudgetActions[budgetId] = true;
+                if (btn) btn.disabled = true;
+                try {
+                    const tx = await Store.add('transactions', {
                         type: 'in',
                         clientId: b.clientId,
+                        budgetId: b.id,
+                        source: 'budget-receipt',
                         category: 'Pagamento de Serviço',
                         desc: `Recibo #${b.id}`,
                         val: b.finalPrice,
-                        date: new Date().toISOString().split('T')[0]
+                        date: Utils.todayLocal()
                     });
-                    this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${b.clientName}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p>`);
+                    const paidAt = Utils.todayLocal();
+                    await Store.update('budgets', budgetId, {
+                        paidAt: paidAt,
+                        receiptTransactionId: tx.id
+                    });
+                    this.printReceipt(b, paidAt);
+                    this.renderBudgets();
                     this.renderFinance();
                     this.renderDashboard();
+                } finally {
+                    delete this.busyBudgetActions[budgetId];
+                    if (btn) btn.disabled = false;
                 }
             },
             renderFinance() {
@@ -1419,12 +1517,12 @@
                 for(let i=1; i<=daysInMonth; i++) {
                     const dateStr = `${year}-${String(month+1).padStart(2,'0')}-${String(i).padStart(2,'0')}`;
                     const events = Store.data.schedules.filter(s => s.date === dateStr);
-                    const isToday = new Date().toISOString().split('T')[0] === dateStr;
+                    const isToday = Utils.todayLocal() === dateStr;
                     let eventDots = events.map(e => `<div class="cal-event-dot">${e.service}</div>`).join('');
                     grid.innerHTML += `<div class="cal-day ${isToday?'today':''}" onclick="app.selectDate('${dateStr}')"><div class="cal-day-number">${i}</div>${eventDots}</div>`;
                 }
 
-                const futureEvents = Store.data.schedules.filter(s => s.date >= new Date().toISOString().split('T')[0]).sort((a,b) => new Date(a.date) - new Date(b.date));
+                const futureEvents = Store.data.schedules.filter(s => s.date >= Utils.todayLocal()).sort((a,b) => new Date(a.date) - new Date(b.date));
                 document.getElementById('schedule-list').innerHTML = futureEvents.length ? futureEvents.map(s => `
                     <div style="border-bottom:1px solid var(--border); padding:10px; display:flex; justify-content:space-between; align-items:center;">
                         <div><strong>${Utils.formatDate(s.date)}</strong> - ${s.service}<br><small>${Store.data.clients.find(c=>c.id==s.clientId)?.name}</small></div>
@@ -1484,7 +1582,7 @@
             renderDashboard() {
                 document.getElementById('dash-active-projects').innerText = Store.data.projects.filter(p => p.status==='in-progress').length;
                 document.getElementById('dash-pending-budgets').innerText = Store.data.budgets.filter(b => b.status==='pending').length;
-                const currentMonth = new Date().toISOString().slice(0, 7);
+                const currentMonth = Utils.currentMonthLocal();
                 const revenue = Store.data.transactions.filter(t => t.type === 'in' && t.date.startsWith(currentMonth)).reduce((acc, t) => acc + t.val, 0);
                 document.getElementById('dash-revenue').innerText = Utils.formatCurrency(revenue);
             },
