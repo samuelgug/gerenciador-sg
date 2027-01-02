@@ -617,7 +617,14 @@
                 let clean = str.replace('R$ ', '').replace(/\./g, '').replace(',', '.');
                 return parseFloat(clean) || 0;
             },
-            generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+            generateId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); },
+            // Preço do combo é a soma dos serviços hoje; o orçamento guarda o preço da época
+            comboTotal(combo, services) {
+                return (combo?.serviceIds || []).reduce((acc, id) => {
+                    const s = services.find(srv => srv.id === id);
+                    return acc + (s ? (parseFloat(s.price) || 0) : 0);
+                }, 0);
+            }
         };
 
         // =================================================================
@@ -766,18 +773,37 @@
                     price: parseFloat(document.getElementById('service-price').value),
                     description: document.getElementById('service-desc').value
                 };
+                let combosUpdated = 0;
                 if(this.editingServiceId) {
                     await Store.update('services', this.editingServiceId, { ...data, id: this.editingServiceId });
+                    for (const combo of Store.data.combos.filter(c => (c.serviceIds || []).includes(this.editingServiceId))) {
+                        const totalPrice = Utils.comboTotal(combo, Store.data.services);
+                        if (totalPrice !== combo.totalPrice) {
+                            await Store.update('combos', combo.id, { totalPrice });
+                            combosUpdated++;
+                        }
+                    }
                 } else {
                     await Store.add('services', data);
                 }
                 this.closeModal('modal-service');
                 this.renderServices();
                 this.renderCombos();
-                this.showToast('Serviço salvo');
+                this.showToast(combosUpdated
+                    ? `Serviço salvo. ${combosUpdated} combo(s) recalculado(s).`
+                    : 'Serviço salvo');
             },
             async deleteService(id) {
-                if(confirm('Excluir serviço?')) {
+                const combos = Store.data.combos.filter(c => (c.serviceIds || []).includes(id));
+                if (combos.length) {
+                    alert(`Não dá para excluir: este serviço está em ${combos.length} combo(s): ${combos.map(c => c.name).join(', ')}. Tire ele do combo antes.`);
+                    return;
+                }
+                const budgets = Store.data.budgets.filter(b => (b.items || []).some(i => i.type === 'service' && i.id === id));
+                const msg = budgets.length
+                    ? `Este serviço aparece em ${budgets.length} orçamento(s) antigo(s), que mantêm o nome e o preço da época. Excluir mesmo assim?`
+                    : 'Excluir serviço?';
+                if(confirm(msg)) {
                     await Store.delete('services', id);
                     this.renderServices();
                     this.renderCombos();
@@ -847,9 +873,14 @@
                 this.showToast('Pacote salvo');
             },
             async deleteCombo(id) {
-                if(confirm('Excluir combo?')) {
+                const budgets = Store.data.budgets.filter(b => (b.items || []).some(i => i.type === 'combo' && i.id === id));
+                const msg = budgets.length
+                    ? `Este combo aparece em ${budgets.length} orçamento(s) antigo(s), que mantêm o nome e o preço da época. Excluir mesmo assim?`
+                    : 'Excluir combo?';
+                if(confirm(msg)) {
                     await Store.delete('combos', id);
                     this.renderCombos();
+                    this.showToast('Combo excluído');
                 }
             },
             renderCombos() {
@@ -862,7 +893,7 @@
                         <tr>
                             <td><strong>${c.name}</strong><br><small>${c.description}</small></td>
                             <td>${items}</td>
-                            <td>${Utils.formatCurrency(c.totalPrice)}</td>
+                            <td>${Utils.formatCurrency(Utils.comboTotal(c, Store.data.services))}</td>
                             <td>
                                 <button class="btn btn-sm btn-outline" onclick="app.openModalCombo('${c.id}')"><i class="fas fa-edit"></i></button>
                                 <button class="btn btn-sm btn-danger" onclick="app.deleteCombo('${c.id}')"><i class="fas fa-trash"></i></button>
@@ -913,9 +944,22 @@
                 this.renderClients();
             },
             async deleteClient(id) {
+                const links = [
+                    ['orçamento(s)', Store.data.budgets.filter(b => b.clientId === id).length],
+                    ['agendamento(s)', Store.data.schedules.filter(s => s.clientId === id).length],
+                    ['transação(ões)', Store.data.transactions.filter(t => t.clientId === id).length],
+                    ['projeto(s)', Store.data.projects.filter(p => p.clientId === id).length]
+                ].filter(([, n]) => n > 0);
+                if (links.length) {
+                    alert('Não dá para excluir este cliente porque ele tem ' +
+                        links.map(([label, n]) => `${n} ${label}`).join(', ') +
+                        ' ligado(s). Exclua esses registros antes, ou mantenha o cadastro.');
+                    return;
+                }
                 if(confirm('Excluir cliente?')) {
                     await Store.delete('clients', id);
                     this.renderClients();
+                    this.showToast('Cliente excluído');
                 }
             },
             toggleClientDoc(clearValue = true) {
@@ -980,7 +1024,7 @@
                 if(Store.data.combos.length) {
                     select.innerHTML += `<optgroup label="Pacotes (Combos)">`;
                     Store.data.combos.forEach(c => {
-                        select.innerHTML += `<option value="combo|${c.id}">${c.name} - PACOTE (${Utils.formatCurrency(c.totalPrice)})</option>`;
+                        select.innerHTML += `<option value="combo|${c.id}">${c.name} - PACOTE (${Utils.formatCurrency(Utils.comboTotal(c, Store.data.services))})</option>`;
                     });
                     select.innerHTML += `</optgroup>`;
                 }
@@ -1006,7 +1050,7 @@
                         type: type,
                         id: item.id,
                         name: item.name,
-                        price: item.price || item.totalPrice
+                        price: type === 'combo' ? Utils.comboTotal(item, Store.data.services) : item.price
                     });
                     this.renderBudgetItems();
                     this.calculateBudgetTotal();
@@ -1082,17 +1126,38 @@
                 this.showToast('Orçamento criado');
             },
             
-            async deleteBudget(id) {
-                if(confirm('Isso também excluirá o projeto vinculado. Continuar?')) {
-                    const linkedProject = Store.data.projects.find(p => p.budgetId === id);
-                    if(linkedProject) await Store.delete('projects', linkedProject.id);
-                    
-                    await Store.delete('budgets', id);
-                    this.renderBudgets();
-                    this.renderProjects();
-                    this.renderContracts();
-                    this.renderDashboard();
+            async deleteProjectFiles(project) {
+                let failures = 0;
+                for (const f of (project?.files || [])) {
+                    if (!f.url) continue;
+                    try {
+                        await storage.refFromURL(f.url).delete();
+                    } catch (err) {
+                        console.warn('Falha ao excluir arquivo no Storage:', err);
+                        failures++;
+                    }
                 }
+                return failures;
+            },
+            async deleteBudget(id) {
+                const linkedProject = Store.data.projects.find(p => p.budgetId === id);
+                const fileCount = (linkedProject?.files || []).length;
+                const msg = linkedProject
+                    ? `Isso também excluirá o projeto vinculado${fileCount ? ` e ${fileCount} arquivo(s) dele no Storage` : ''}. Continuar?`
+                    : 'Excluir orçamento?';
+                if(!confirm(msg)) return;
+
+                if (linkedProject) {
+                    const failures = await this.deleteProjectFiles(linkedProject);
+                    if (failures && !confirm(`${failures} arquivo(s) não puderam ser apagados do Storage. Excluir os registros mesmo assim?`)) return;
+                    await Store.delete('projects', linkedProject.id);
+                }
+                await Store.delete('budgets', id);
+                this.renderBudgets();
+                this.renderProjects();
+                this.renderContracts();
+                this.renderDashboard();
+                this.showToast('Orçamento excluído');
             },
             
             async approveBudget(id) {
@@ -1102,10 +1167,13 @@
 
                     const p = {
                         budgetId: b.id,
+                        clientId: b.clientId,
                         clientName: b.clientName,
-                        service: b.items.length > 1 ? 'Pacote Misto' : b.items[0].name, 
+                        service: b.items.length > 1 ? 'Pacote Misto' : b.items[0].name,
+                        value: b.finalPrice,
+                        dueDate: null,
                         status: 'not-started',
-                        files: [], 
+                        files: [],
                         notes: b.notes
                     };
                     await Store.add('projects', p);
@@ -1197,7 +1265,13 @@
                     </div>
                 `).join('');
 
+                const clientName = Store.data.clients.find(c => c.id === p.clientId)?.name || p.clientName || '';
                 content.innerHTML = `
+                    <div class="form-group"><label>Cliente</label><input type="text" id="p-client-name" disabled></div>
+                    <div style="display:flex; gap:10px;">
+                        <div class="form-group" style="flex:1"><label>Valor (R$)</label><input type="number" id="p-value" step="0.01" min="0" value="${p.value ?? ''}"></div>
+                        <div class="form-group" style="flex:1"><label>Prazo de entrega</label><input type="date" id="p-due" value="${p.dueDate || ''}"></div>
+                    </div>
                     <div class="form-group">
                         <label>Status</label>
                         <select id="p-status" onchange="app.updateProjectStatus()">
@@ -1224,6 +1298,7 @@
                         <button class="btn btn-primary" onclick="app.saveProjectDetails()">Salvar</button>
                     </div>
                 `;
+                document.getElementById('p-client-name').value = clientName;
                 this.openModal('modal-project-details');
             },
             
@@ -1281,16 +1356,28 @@
             },
             
             async deleteProject(id) {
-                if(confirm('Excluir projeto?')) {
-                    await Store.delete('projects', id);
-                    this.closeModal('modal-project-details');
-                    this.renderProjects();
-                    this.renderDashboard();
-                }
+                const project = Store.data.projects.find(p => p.id === id);
+                const fileCount = (project?.files || []).length;
+                const msg = fileCount
+                    ? `Excluir projeto e ${fileCount} arquivo(s) dele no Storage?`
+                    : 'Excluir projeto?';
+                if(!confirm(msg)) return;
+                const failures = await this.deleteProjectFiles(project);
+                if (failures && !confirm(`${failures} arquivo(s) não puderam ser apagados do Storage. Excluir o projeto mesmo assim?`)) return;
+                await Store.delete('projects', id);
+                this.closeModal('modal-project-details');
+                this.renderProjects();
+                this.renderDashboard();
+                this.showToast('Projeto excluído');
             },
             
             async saveProjectDetails() {
-                await Store.update('projects', this.currentProjectId, { notes: document.getElementById('p-notes').value });
+                const value = parseFloat(document.getElementById('p-value').value);
+                await Store.update('projects', this.currentProjectId, {
+                    notes: document.getElementById('p-notes').value,
+                    value: Number.isFinite(value) ? value : null,
+                    dueDate: document.getElementById('p-due').value || null
+                });
                 this.closeModal('modal-project-details');
                 this.renderProjects();
                 this.renderDashboard();
@@ -1301,13 +1388,19 @@
                 const cols = { 'not-started':[], 'in-progress':[], 'completed':[], 'cancelled':[] };
                 Store.data.projects.forEach(p => { if(cols[p.status]) cols[p.status].push(p); });
                 
+                const now = new Date();
+                const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
                 for(let k in cols) {
                     document.getElementById(`list-${k}`).innerHTML = cols[k].map(p => {
                         const fileCount = (p.files || []).length;
+                        const clientName = Store.data.clients.find(c => c.id === p.clientId)?.name || p.clientName || '';
+                        const overdue = p.dueDate && p.dueDate < today && !['completed', 'cancelled'].includes(p.status);
                         return `
                         <div class="project-card" onclick="app.openProjectDetails('${p.id}')">
                             <h4>${p.service}</h4>
-                            <p>${p.clientName}</p>
+                            <p>${clientName}</p>
+                            ${p.value != null ? `<small>${Utils.formatCurrency(p.value)}</small><br>` : ''}
+                            ${p.dueDate ? `<small style="color:${overdue ? 'var(--danger)' : 'var(--text-secondary)'}"><i class="fas fa-calendar-alt"></i> ${Utils.formatDate(p.dueDate)}${overdue ? ' (atrasado)' : ''}</small><br>` : ''}
                             ${fileCount ? `<small style="color:var(--primary)"><i class="fas fa-paperclip"></i> ${fileCount}</small>` : ''}
                         </div>
                     `;
