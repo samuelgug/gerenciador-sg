@@ -327,23 +327,38 @@
                 <div class="card stat-card"><p>Saídas</p><h3 id="fin-total-out" style="color:var(--danger)">R$ 0,00</h3></div>
                 <div class="card stat-card"><p>Saldo em Caixa</p><h3 id="fin-balance">R$ 0,00</h3></div>
             </div>
+            <p id="fin-pending-summary" style="color:var(--text-secondary); margin-bottom:20px;">A receber: R$ 0,00 · A pagar: R$ 0,00</p>
 
             <div class="finance-grid">
                 <!-- Controle MEI -->
                 <div class="card">
                     <h3><i class="fas fa-user-tie"></i> Planejamento MEI</h3>
                     <div class="form-group">
-                        <label>Saldo Atual Disponível</label>
+                        <label>Saldo Atual Disponível (só pagos)</label>
                         <input type="text" id="mei-cash-avail" value="R$ 0,00" disabled style="background:#121214">
                     </div>
                     <div class="form-group">
-                        <label>% para Retirada (Pró-labore)</label>
-                        <input type="number" id="mei-perc" value="10" oninput="app.updateWithdrawal()">
+                        <label>Lucro do Mês Atual (entradas pagas − saídas pagas)</label>
+                        <input type="text" id="mei-month-profit" value="R$ 0,00" disabled style="background:#121214">
+                    </div>
+                    <div class="form-group">
+                        <label>% do Lucro do Mês para Retirada (Pró-labore)</label>
+                        <input type="number" id="mei-perc" value="10" min="0" max="100" oninput="app.updateWithdrawal()">
                     </div>
                     <div class="card" style="background: rgba(130, 87, 229, 0.1); border-color: var(--primary); text-align: center;">
-                        <p>Retirada Sugerida (Mensal)</p>
+                        <p>Retirada Sugerida (sobre o lucro do mês)</p>
                         <h2 id="mei-withdrawal-val" style="color: var(--primary);">R$ 0,00</h2>
+                        <small style="color:var(--text-secondary);">O restante do lucro fica como reserva da empresa.</small>
                     </div>
+                    <div class="form-group" style="margin-top:15px;">
+                        <label>Faturamento do Ano (entradas pagas)</label>
+                        <input type="text" id="mei-year-revenue" value="R$ 0,00" disabled style="background:#121214">
+                    </div>
+                    <div class="form-group">
+                        <label>Limite Anual do MEI (R$) — confira o vigente</label>
+                        <input type="number" id="mei-year-limit" value="81000" min="0" step="0.01" oninput="app.updateWithdrawal()">
+                    </div>
+                    <p id="mei-year-summary" style="color:var(--text-secondary);"></p>
                 </div>
 
                 <!-- Transações -->
@@ -357,7 +372,7 @@
                     </div>
                     <div style="max-height: 400px; overflow-y: auto;">
                         <table id="table-transactions">
-                            <thead><tr><th>Data</th><th>Cliente/Desc</th><th>Cat</th><th>Valor</th><th>Ação</th></tr></thead>
+                            <thead><tr><th>Data</th><th>Cliente/Desc</th><th>Cat</th><th>Valor</th><th>Status</th><th>Ação</th></tr></thead>
                             <tbody></tbody>
                         </table>
                     </div>
@@ -542,10 +557,21 @@
             </div>
             <form onsubmit="app.saveTransaction(event)">
                 <input type="hidden" id="trans-type">
+                <input type="hidden" id="trans-id">
                 <div class="form-group"><label>Cliente (Opcional)</label><select id="trans-client"><option value="">Sem cliente específico</option></select></div>
                 <div class="form-group"><label>Descrição</label><input type="text" id="trans-desc" required></div>
                 <div class="form-group"><label>Categoria</label><select id="trans-cat"></select></div>
-                <div class="form-group"><label>Valor</label><input type="number" id="trans-val" step="0.01" required></div>
+                <div class="form-group"><label>Valor</label><input type="number" id="trans-val" step="0.01" min="0.01" required></div>
+                <div style="display:flex; gap:10px;">
+                    <div class="form-group" style="flex:1"><label>Data</label><input type="date" id="trans-date" required></div>
+                    <div class="form-group" style="flex:1"><label>Vencimento (opcional)</label><input type="date" id="trans-due"></div>
+                </div>
+                <div class="form-group"><label>Status</label>
+                    <select id="trans-status">
+                        <option value="paid">Pago</option>
+                        <option value="pending">Pendente (a receber / a pagar)</option>
+                    </select>
+                </div>
                 <button type="submit" class="btn btn-primary" style="width: 100%">Salvar</button>
             </form>
         </div>
@@ -1325,26 +1351,64 @@
             },
 
             // --- FINANCEIRO ---
+            todayLocalStr() {
+                const now = new Date();
+                return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            },
+            editTransaction(id) {
+                const t = Store.data.transactions.find(x => x.id === id);
+                if (!t) return;
+                this.editingTransactionId = id;
+                document.getElementById('trans-id').value = id;
+                document.getElementById('trans-client').value = t.clientId || '';
+                document.getElementById('trans-desc').value = t.desc || '';
+                document.getElementById('trans-val').value = t.val ?? '';
+                document.getElementById('trans-date').value = t.date || this.todayLocalStr();
+                document.getElementById('trans-due').value = t.dueDate || '';
+                document.getElementById('trans-status').value = t.status || 'paid';
+                this.openModal('modal-transaction', t.type);
+                document.getElementById('trans-cat').value = t.category || '';
+            },
             async saveTransaction(e) {
                 e.preventDefault();
+                const val = parseFloat(document.getElementById('trans-val').value);
+                if (!Number.isFinite(val) || val <= 0) return alert('Informe um valor maior que zero.');
                 const t = {
                     type: document.getElementById('trans-type').value,
                     clientId: document.getElementById('trans-client').value || null,
                     desc: document.getElementById('trans-desc').value,
                     category: document.getElementById('trans-cat').value,
-                    val: parseFloat(document.getElementById('trans-val').value),
-                    date: new Date().toISOString().split('T')[0]
+                    val: val,
+                    date: document.getElementById('trans-date').value || this.todayLocalStr(),
+                    dueDate: document.getElementById('trans-due').value || null,
+                    status: document.getElementById('trans-status').value
                 };
-                await Store.add('transactions', t);
+                if (this.editingTransactionId) {
+                    await Store.update('transactions', this.editingTransactionId, t);
+                    this.editingTransactionId = null;
+                } else {
+                    await Store.add('transactions', t);
+                }
                 this.closeModal('modal-transaction');
                 this.renderFinance();
                 this.renderDashboard();
                 this.showToast('Transação salva');
             },
+            async toggleTransactionPaid(id) {
+                const t = Store.data.transactions.find(x => x.id === id);
+                if (!t) return;
+                const status = (t.status || 'paid') === 'paid' ? 'pending' : 'paid';
+                await Store.update('transactions', id, { status });
+                this.renderFinance();
+                this.renderDashboard();
+                this.showToast(status === 'paid' ? 'Baixa registrada' : 'Voltou para pendente');
+            },
             async deleteTransaction(id) {
+                if (!confirm('Excluir esta transação?')) return;
                 await Store.delete('transactions', id);
                 this.renderFinance();
                 this.renderDashboard();
+                this.showToast('Transação excluída');
             },
             async generateReceiptFromBudget(budgetId) {
                 const b = Store.data.budgets.find(x => x.id === budgetId);
@@ -1356,7 +1420,9 @@
                         category: 'Pagamento de Serviço',
                         desc: `Recibo #${b.id}`,
                         val: b.finalPrice,
-                        date: new Date().toISOString().split('T')[0]
+                        date: this.todayLocalStr(),
+                        dueDate: null,
+                        status: 'paid'
                     });
                     this.printDoc(`<h1>RECIBO</h1><p>Recebemos de <strong>${b.clientName}</strong></p><p>A quantia de <strong>${Utils.formatCurrency(b.finalPrice)}</strong></p>`);
                     this.renderFinance();
@@ -1366,20 +1432,35 @@
             renderFinance() {
                 const tbody = document.querySelector('#table-transactions tbody');
                 const list = [...Store.data.transactions].sort((a,b) => new Date(b.date)-new Date(a.date));
-                let totIn = 0, totOut = 0;
+                const today = this.todayLocalStr();
+                let totIn = 0, totOut = 0, pendingIn = 0, pendingOut = 0;
 
                 tbody.innerHTML = list.map(t => {
-                    if(t.type === 'in') totIn += t.val; else totOut += t.val;
+                    const paid = (t.status || 'paid') === 'paid';
+                    if (paid) {
+                        if(t.type === 'in') totIn += t.val; else totOut += t.val;
+                    } else {
+                        if(t.type === 'in') pendingIn += t.val; else pendingOut += t.val;
+                    }
                     const clientName = t.clientId ? Store.data.clients.find(c => c.id == t.clientId)?.name || '' : '';
                     const displayDesc = clientName ? `${clientName} - ${t.desc}` : t.desc;
-                    
+                    const overdue = !paid && t.dueDate && t.dueDate < today;
+                    const statusHtml = paid
+                        ? '<span class="badge badge-approved">Pago</span>'
+                        : `<span class="badge badge-pending">${t.type === 'in' ? 'A receber' : 'A pagar'}${overdue ? ' · vencido' : ''}</span>`;
+
                     return `
                         <tr>
-                            <td>${Utils.formatDate(t.date)}</td>
+                            <td>${Utils.formatDate(t.date)}${t.dueDate ? `<br><small style="color:${overdue ? 'var(--danger)' : 'var(--text-secondary)'}">Vence ${Utils.formatDate(t.dueDate)}</small>` : ''}</td>
                             <td>${displayDesc}</td>
                             <td>${t.category}</td>
                             <td style="color:${t.type==='in'?'var(--success)':'var(--danger)'}">${Utils.formatCurrency(t.val)}</td>
-                            <td><button class="btn btn-sm btn-danger" onclick="app.deleteTransaction('${t.id}')"><i class="fas fa-trash"></i></button></td>
+                            <td>${statusHtml}</td>
+                            <td>
+                                <button class="btn btn-sm btn-outline" title="Editar" onclick="app.editTransaction('${t.id}')"><i class="fas fa-edit"></i></button>
+                                <button class="btn btn-sm btn-outline" title="${paid ? 'Voltar para pendente' : 'Dar baixa'}" onclick="app.toggleTransactionPaid('${t.id}')"><i class="fas ${paid ? 'fa-undo' : 'fa-check'}"></i></button>
+                                <button class="btn btn-sm btn-danger" title="Excluir" onclick="app.deleteTransaction('${t.id}')"><i class="fas fa-trash"></i></button>
+                            </td>
                         </tr>
                     `;
                 }).join('');
@@ -1388,15 +1469,37 @@
                 document.getElementById('fin-total-in').innerText = Utils.formatCurrency(totIn);
                 document.getElementById('fin-total-out').innerText = Utils.formatCurrency(totOut);
                 document.getElementById('fin-balance').innerText = Utils.formatCurrency(balance);
-                
+                document.getElementById('fin-pending-summary').innerText =
+                    `A receber: ${Utils.formatCurrency(pendingIn)} · A pagar: ${Utils.formatCurrency(pendingOut)} (pendentes não entram no saldo)`;
+
                 document.getElementById('mei-cash-avail').value = Utils.formatCurrency(balance);
                 this.updateWithdrawal();
             },
             updateWithdrawal() {
-                const cashStr = document.getElementById('mei-cash-avail').value;
-                const cash = Utils.parseCurrency(cashStr);
-                const perc = parseFloat(document.getElementById('mei-perc').value) || 0;
-                document.getElementById('mei-withdrawal-val').innerText = Utils.formatCurrency(cash * (perc/100));
+                const paid = Store.data.transactions.filter(t => (t.status || 'paid') === 'paid');
+                const month = this.todayLocalStr().slice(0, 7);
+                const year = this.todayLocalStr().slice(0, 4);
+                const monthIn = paid.filter(t => t.type === 'in' && (t.date || '').startsWith(month)).reduce((a, t) => a + t.val, 0);
+                const monthOut = paid.filter(t => t.type === 'out' && (t.date || '').startsWith(month)).reduce((a, t) => a + t.val, 0);
+                const monthProfit = monthIn - monthOut;
+                const perc = Math.min(100, Math.max(0, parseFloat(document.getElementById('mei-perc').value) || 0));
+
+                document.getElementById('mei-month-profit').value = Utils.formatCurrency(monthProfit);
+                document.getElementById('mei-withdrawal-val').innerText =
+                    Utils.formatCurrency(Math.max(monthProfit, 0) * (perc / 100));
+
+                const yearRevenue = paid.filter(t => t.type === 'in' && (t.date || '').startsWith(year)).reduce((a, t) => a + t.val, 0);
+                const limitInput = document.getElementById('mei-year-limit');
+                const savedLimit = parseFloat(localStorage.getItem('sg-mei-year-limit'));
+                if (document.activeElement !== limitInput && Number.isFinite(savedLimit) && savedLimit > 0) {
+                    limitInput.value = savedLimit;
+                }
+                const limit = parseFloat(limitInput.value) || 0;
+                if (limit > 0) localStorage.setItem('sg-mei-year-limit', String(limit));
+                document.getElementById('mei-year-revenue').value = Utils.formatCurrency(yearRevenue);
+                document.getElementById('mei-year-summary').innerText = limit > 0
+                    ? `${((yearRevenue / limit) * 100).toFixed(1).replace('.', ',')}% do limite anual · restam ${Utils.formatCurrency(Math.max(limit - yearRevenue, 0))}`
+                    : '';
             },
 
             // --- AGENDA ---
@@ -1485,7 +1588,7 @@
                 document.getElementById('dash-active-projects').innerText = Store.data.projects.filter(p => p.status==='in-progress').length;
                 document.getElementById('dash-pending-budgets').innerText = Store.data.budgets.filter(b => b.status==='pending').length;
                 const currentMonth = new Date().toISOString().slice(0, 7);
-                const revenue = Store.data.transactions.filter(t => t.type === 'in' && t.date.startsWith(currentMonth)).reduce((acc, t) => acc + t.val, 0);
+                const revenue = Store.data.transactions.filter(t => t.type === 'in' && (t.status || 'paid') === 'paid' && (t.date || '').startsWith(currentMonth)).reduce((acc, t) => acc + t.val, 0);
                 document.getElementById('dash-revenue').innerText = Utils.formatCurrency(revenue);
             },
             generateContract(id) {
@@ -1521,14 +1624,28 @@
                 });
                 
                 if(id === 'modal-transaction') {
+                    const editing = Boolean(this.editingTransactionId);
+                    if (!editing) {
+                        document.getElementById('trans-id').value = '';
+                        document.getElementById('trans-desc').value = '';
+                        document.getElementById('trans-val').value = '';
+                        document.getElementById('trans-date').value = this.todayLocalStr();
+                        document.getElementById('trans-due').value = '';
+                        document.getElementById('trans-status').value = 'paid';
+                    }
                     document.getElementById('trans-type').value = extra;
-                    document.getElementById('trans-title').innerText = extra==='in'?'Nova Receita':'Nova Despesa';
+                    document.getElementById('trans-title').innerText = editing
+                        ? (extra==='in'?'Editar Receita':'Editar Despesa')
+                        : (extra==='in'?'Nova Receita':'Nova Despesa');
                     const catSel = document.getElementById('trans-cat');
                     const cats = extra==='in' ? ['Venda Serviço', 'Outros'] : ['Equipamento', 'Alimentação', 'Imposto', 'Pró-labore'];
                     catSel.innerHTML = cats.map(c => `<option value="${c}">${c}</option>`).join('');
                 }
             },
-            closeModal(id) { document.getElementById(id).classList.remove('open'); },
+            closeModal(id) {
+                document.getElementById(id).classList.remove('open');
+                if (id === 'modal-transaction') this.editingTransactionId = null;
+            },
             printDoc(html) {
                 const area = document.getElementById('print-area');
                 area.innerHTML = html;
